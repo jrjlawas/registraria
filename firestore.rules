@@ -1,0 +1,239 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function normalizedAuthEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function userDocExists() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return userDocExists() && userProfile().status == 'Active';
+    }
+
+    function isAdmin() {
+      return isActiveUser() && userProfile().role == 'Admin';
+    }
+
+    function hasPerm(module, action) {
+      return isAdmin() || (
+        isActiveUser()
+        && userProfile().permissions[module] != null
+        && userProfile().permissions[module][action] == true
+      );
+    }
+
+    // ---------- Users & Pre-Provisioning Invites ----------
+
+    match /userInvites/{emailKey} {
+      // Allow a signed-in verified user to read ONLY their own invite during first login
+      allow get: if isAdmin() || (hasVerifiedEmail() && normalizedAuthEmail() == emailKey);
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+
+      // Admins can update invites; a user can only claim their own unclaimed invite
+      allow update: if isAdmin() || (
+        hasVerifiedEmail()
+        && normalizedAuthEmail() == emailKey
+        && resource.data.claimed == false
+        && request.resource.data.claimed == true
+        && request.resource.data.claimedByUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['claimed', 'claimedByUid', 'claimedAt', 'updatedAt'])
+      );
+    }
+
+    match /users/{uid} {
+      allow get: if isAdmin() || (isSignedIn() && request.auth.uid == uid) || hasPerm('users', 'view');
+      allow list: if isAdmin() || hasPerm('users', 'view');
+
+      // First-login profile creation must match the unclaimed invite exactly
+      allow create: if isAdmin() || (
+        hasVerifiedEmail()
+        && request.auth.uid == uid
+        && exists(/databases/$(database)/documents/userInvites/$(normalizedAuthEmail()))
+        && get(/databases/$(database)/documents/userInvites/$(normalizedAuthEmail())).data.claimed == false
+        && request.resource.data.uid == uid
+        && request.resource.data.normalizedEmail == normalizedAuthEmail()
+        && request.resource.data.role == get(/databases/$(database)/documents/userInvites/$(normalizedAuthEmail())).data.role
+        && request.resource.data.status == get(/databases/$(database)/documents/userInvites/$(normalizedAuthEmail())).data.status
+        && request.resource.data.permissions == get(/databases/$(database)/documents/userInvites/$(normalizedAuthEmail())).data.permissions
+        && request.resource.data.departmentId == get(/databases/$(database)/documents/userInvites/$(normalizedAuthEmail())).data.departmentId
+      );
+
+      // Users can update only lastLoginAt/photoURL on their own doc; never role, permissions, or status
+      allow update: if (
+        isAdmin() && !(
+          request.auth.uid == uid && (
+            request.resource.data.role != resource.data.role
+            || request.resource.data.status != resource.data.status
+            || request.resource.data.permissions != resource.data.permissions
+          )
+        )
+      ) || (
+        isActiveUser()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['lastLoginAt', 'photoURL'])
+      );
+
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // ---------- System Settings & Organization ----------
+
+    match /systemSettings/{settingId} {
+      // Public branding metadata (schoolProfile) is readable by public QR tracking page
+      allow get: if settingId == 'schoolProfile' || isActiveUser();
+      allow list: if isActiveUser();
+      allow create, update: if isAdmin() || hasPerm('settings', 'configure');
+      allow delete: if false;
+    }
+
+    match /departments/{deptId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || hasPerm('settings', 'configure');
+    }
+
+    match /programs/{progId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || hasPerm('settings', 'configure');
+    }
+
+    // ---------- Student Master List & Statuses ----------
+
+    match /studentStatuses/{statusId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || hasPerm('studentStatuses', 'configure');
+    }
+
+    match /students/{studentId} {
+      allow read: if hasPerm('students', 'view') || hasPerm('documentRequests', 'view') || hasPerm('documentRepository', 'view') || hasPerm('reports', 'view');
+      allow create: if hasPerm('students', 'create') || hasPerm('students', 'import');
+      allow update: if hasPerm('students', 'edit');
+      allow delete: if hasPerm('students', 'delete');
+    }
+
+    match /studentAcademicHistory/{historyId} {
+      allow read: if hasPerm('students', 'view');
+      allow create: if hasPerm('students', 'create') || hasPerm('students', 'edit') || hasPerm('students', 'import');
+      allow update, delete: if isAdmin();
+    }
+
+    // ---------- Document Types, Requirements & Request Statuses ----------
+
+    match /documentTypes/{typeId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || hasPerm('documentTypes', 'configure');
+    }
+
+    match /requirementTemplates/{templateId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || hasPerm('requirements', 'configure');
+    }
+
+    match /requestStatuses/{statusId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || hasPerm('requestStatuses', 'configure');
+    }
+
+    // ---------- Document Requests, Requirements, History, Notes & Counters ----------
+
+    match /counters/{counterId} {
+      allow read: if isActiveUser();
+      allow create, update: if hasPerm('documentRequests', 'create');
+      allow delete: if false;
+    }
+
+    match /documentRequests/{requestId} {
+      allow read: if hasPerm('documentRequests', 'view') || hasPerm('tasks', 'view') || hasPerm('reports', 'view') || hasPerm('dashboard', 'view');
+      allow create: if hasPerm('documentRequests', 'create');
+      allow update: if hasPerm('documentRequests', 'edit') || hasPerm('documentRequests', 'assign') || hasPerm('documentRequests', 'approve') || hasPerm('documentRequests', 'release');
+      allow delete: if hasPerm('documentRequests', 'delete');
+    }
+
+    match /requestRequirements/{reqItemId} {
+      allow read: if hasPerm('documentRequests', 'view') || hasPerm('requirements', 'view');
+      allow create: if hasPerm('documentRequests', 'create') || hasPerm('requirements', 'create');
+      allow update: if hasPerm('requirements', 'verify') || hasPerm('requirements', 'edit') || hasPerm('documentRequests', 'edit');
+      allow delete: if hasPerm('requirements', 'delete');
+    }
+
+    match /requestStatusHistory/{historyId} {
+      allow read: if hasPerm('documentRequests', 'view');
+      allow create: if hasPerm('documentRequests', 'create') || hasPerm('documentRequests', 'edit') || hasPerm('documentRequests', 'approve') || hasPerm('documentRequests', 'release');
+      allow update, delete: if false;
+    }
+
+    match /requestNotes/{noteId} {
+      allow read: if hasPerm('documentRequests', 'view');
+      allow create: if hasPerm('documentRequests', 'view') && isActiveUser();
+      allow update, delete: if isAdmin();
+    }
+
+    // ---------- Tasks & Action Items ----------
+
+    match /requestTasks/{taskId} {
+      allow read: if hasPerm('tasks', 'view') || hasPerm('documentRequests', 'view') || hasPerm('dashboard', 'view') || hasPerm('reports', 'view');
+      allow create: if hasPerm('tasks', 'create');
+      allow update: if hasPerm('tasks', 'edit') || hasPerm('tasks', 'assign');
+      allow delete: if hasPerm('tasks', 'delete');
+    }
+
+    // ---------- Document Repository & Physical Records ----------
+
+    match /documents/{docId} {
+      allow read: if hasPerm('documentRepository', 'view') || hasPerm('physicalRecords', 'view') || hasPerm('students', 'view') || hasPerm('dashboard', 'view');
+      allow create: if hasPerm('documentRepository', 'create');
+      allow update: if hasPerm('documentRepository', 'edit') || hasPerm('physicalRecords', 'edit');
+      allow delete: if hasPerm('documentRepository', 'delete');
+    }
+
+    match /storageLocations/{locId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || hasPerm('physicalRecords', 'configure');
+    }
+
+    match /documentMovements/{movementId} {
+      allow read: if hasPerm('physicalRecords', 'view') || hasPerm('documentRepository', 'view');
+      allow create: if hasPerm('physicalRecords', 'create') || hasPerm('physicalRecords', 'edit');
+      allow update, delete: if false;
+    }
+
+    // ---------- Public QR Tracking (Zero-Login, Get-Only, No Enumeration) ----------
+
+    match /publicTracking/{trackingToken} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if hasPerm('documentRequests', 'create') || hasPerm('documentRequests', 'edit');
+      allow update: if hasPerm('documentRequests', 'edit') || hasPerm('documentRequests', 'approve') || hasPerm('documentRequests', 'release');
+      allow delete: if false;
+    }
+
+    // ---------- Immutable Audit Logs ----------
+
+    match /auditLogs/{logId} {
+      allow read: if isAdmin() || hasPerm('auditLogs', 'view') || hasPerm('dashboard', 'view');
+      allow create: if isActiveUser()
+        && request.resource.data.performedByUid == request.auth.uid
+        && request.resource.data.timestamp == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
