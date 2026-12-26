@@ -173,16 +173,17 @@ export const PrintableChecklistPage: React.FC = () => {
                 <TableCell width={46} align="center">
                   Check
                 </TableCell>
+                <TableCell>Document</TableCell>
                 <TableCell>Requirement</TableCell>
-                <TableCell width={100}>Required</TableCell>
-                <TableCell width={115}>Status</TableCell>
+                <TableCell width={95}>Required</TableCell>
+                <TableCell width={105}>Status</TableCell>
                 <TableCell>Remarks</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {requirements.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ py: 3 }}>
+                  <TableCell colSpan={6} align="center" sx={{ py: 3 }}>
                     No requirements configured for this request.
                   </TableCell>
                 </TableRow>
@@ -199,6 +200,11 @@ export const PrintableChecklistPage: React.FC = () => {
                         ) : (
                           <CheckBoxOutlineBlankIcon fontSize="small" />
                         )}
+                      </TableCell>
+                      <TableCell>
+                        <Typography variant="caption" fontWeight={600}>
+                          {req.documentTypeNameSnapshot || request.documentTypeNameSnapshot}
+                        </Typography>
                       </TableCell>
                       <TableCell>
                         <Typography variant="body2" fontWeight={600}>

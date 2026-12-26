@@ -29,6 +29,7 @@ import MenuIcon from '@mui/icons-material/Menu';
 import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined';
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
+import PhotoCameraOutlinedIcon from '@mui/icons-material/PhotoCameraOutlined';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import { useAuth } from '@/contexts/AuthContext';
@@ -36,6 +37,7 @@ import { usePermissions } from '@/contexts/PermissionContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { NAV_ITEMS, ROUTE_LABELS } from '@/config/navigation';
 import { SchoolBrandLogo } from '@/components/common/SchoolBrandLogo';
+import { ProfilePictureDialog } from '@/components/dialogs/ProfilePictureDialog';
 import { getInitials } from '@/utils';
 
 const DRAWER_WIDTH = 264;
@@ -46,6 +48,7 @@ export const MainLayout: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<HTMLElement | null>(null);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
+  const [profilePicOpen, setProfilePicOpen] = useState(false);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -184,6 +187,10 @@ export const MainLayout: React.FC = () => {
               <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
               Role: {userProfile?.role}
             </MenuItem>
+            <MenuItem onClick={() => { setProfileAnchor(null); setProfilePicOpen(true); }}>
+              <ListItemIcon><PhotoCameraOutlinedIcon fontSize="small" /></ListItemIcon>
+              Customize Profile Picture
+            </MenuItem>
             <MenuItem onClick={handleLogout}>
               <ListItemIcon><LogoutOutlinedIcon fontSize="small" color="error" /></ListItemIcon>
               <Typography color="error.main" variant="body2" fontWeight={600}>Sign out</Typography>
@@ -204,6 +211,11 @@ export const MainLayout: React.FC = () => {
           <Outlet />
         </Box>
       </Box>
+
+      <ProfilePictureDialog
+        open={profilePicOpen}
+        onClose={() => setProfilePicOpen(false)}
+      />
     </Box>
   );
 };

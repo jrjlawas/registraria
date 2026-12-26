@@ -156,3 +156,28 @@ export async function updateUserProfile(
     actor,
   });
 }
+
+export async function updateOwnProfilePicture(
+  uid: string,
+  photoBase64: string,
+  actor: UserProfile
+): Promise<void> {
+  if (uid !== actor.uid) {
+    throw new Error('You can only update your own profile picture.');
+  }
+  if (photoBase64 && photoBase64.length > 650_000) {
+    throw new Error('Compressed profile image is too large. Please choose a smaller image.');
+  }
+  const db = requireDb();
+  await updateDoc(doc(db, COLLECTIONS.users, uid), {
+    photoURL: photoBase64,
+    updatedAt: serverTimestamp(),
+  });
+  await logAudit({
+    action: 'UPDATE_PROFILE_PICTURE',
+    entityType: 'users',
+    entityId: uid,
+    entityLabel: `${actor.displayName} (${actor.email})`,
+    actor,
+  });
+}

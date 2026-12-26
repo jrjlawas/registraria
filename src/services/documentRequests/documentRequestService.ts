@@ -30,15 +30,22 @@ import type {
 } from '@/types';
 import { generateTrackingToken, stripUndefined } from '@/utils';
 import { logAudit } from '@/services/audit/auditService';
-import { fetchRequirementTemplates } from '@/services/documentTypes/documentTypeService';
+import {
+  fetchRequirementTemplates,
+  templateAppliesToDocumentType,
+} from '@/services/documentTypes/documentTypeService';
+
+export interface CreateDocumentRequestItemInput {
+  documentType: DocumentType;
+  copies: number;
+  purpose: string;
+}
 
 export interface CreateDocumentRequestInput {
   student: Student;
-  documentType: DocumentType;
+  items: CreateDocumentRequestItemInput[];
   initialStatus: RequestStatus;
   academicYear: string;
-  purpose: string;
-  copies: number;
   expectedCompletionDate?: string;
   internalRemarks?: string;
   studentFacingMessage?: string;
@@ -66,12 +73,18 @@ export async function fetchDocumentRequestById(requestId: string): Promise<Docum
 
 export async function createDocumentRequest(input: CreateDocumentRequestInput, actor: UserProfile): Promise<DocumentRequest> {
   const db = requireDb();
-  if (
-    input.documentType.allowedStudentStatusIds &&
-    input.documentType.allowedStudentStatusIds.length > 0 &&
-    !input.documentType.allowedStudentStatusIds.includes(input.student.studentStatusId)
-  ) {
-    throw new Error(`Students with status "${input.student.studentStatusName}" are not eligible to request "${input.documentType.documentTypeName}".`);
+  if (!input.items || input.items.length === 0) {
+    throw new Error('Please add at least one requested document.');
+  }
+
+  for (const item of input.items) {
+    if (
+      item.documentType.allowedStudentStatusIds &&
+      item.documentType.allowedStudentStatusIds.length > 0 &&
+      !item.documentType.allowedStudentStatusIds.includes(input.student.studentStatusId)
+    ) {
+      throw new Error(`Students with status "${input.student.studentStatusName}" are not eligible to request "${item.documentType.documentTypeName}".`);
+    }
   }
 
   if (input.idempotencyKey) {
@@ -82,7 +95,7 @@ export async function createDocumentRequest(input: CreateDocumentRequestInput, a
     }
   }
 
-  const templates = await fetchRequirementTemplates(input.documentType.id, true);
+  const allActiveTemplates = await fetchRequirementTemplates(undefined, true);
   const year = new Date().getFullYear();
   const counterRef = doc(db, COLLECTIONS.counters, `documentRequests_${year}`);
   const requestRef = doc(collection(db, COLLECTIONS.documentRequests));
@@ -90,14 +103,34 @@ export async function createDocumentRequest(input: CreateDocumentRequestInput, a
   const publicTrackingRef = doc(db, COLLECTIONS.publicTracking, trackingToken);
   const historyRef = doc(collection(db, COLLECTIONS.requestStatusHistory));
 
+  const maxProcessingDays = Math.max(
+    ...input.items.map((item) => item.documentType.processingDays || 5)
+  );
   const expectedDate =
     input.expectedCompletionDate?.trim() ||
-    format(addDays(new Date(), input.documentType.processingDays || 5), 'yyyy-MM-dd');
+    format(addDays(new Date(), maxProcessingDays), 'yyyy-MM-dd');
 
   const studentFacingMessage =
     input.studentFacingMessage?.trim() ||
     input.initialStatus.studentFacingDefaultMessage ||
     "Your document request has been received by the Registrar's Office.";
+
+  const requestedItems = input.items.map((item, idx) => ({
+    itemId: `item_${idx + 1}`,
+    documentTypeId: item.documentType.id,
+    documentTypeNameSnapshot: item.documentType.documentTypeName,
+    copies: Math.max(1, Number(item.copies) || 1),
+    purpose: item.purpose.trim(),
+  }));
+
+  const documentTypeSummary = requestedItems
+    .map((item) => item.documentTypeNameSnapshot)
+    .join(', ');
+  const totalCopies = requestedItems.reduce((sum, item) => sum + item.copies, 0);
+  const combinedPurpose = requestedItems
+    .map((item) => (item.purpose ? `${item.documentTypeNameSnapshot}: ${item.purpose}` : ''))
+    .filter(Boolean)
+    .join(' | ');
 
   const createdRequest = await runTransaction(db, async (tx) => {
     const counterSnap = await tx.get(counterRef);
@@ -127,11 +160,12 @@ export async function createDocumentRequest(input: CreateDocumentRequestInput, a
         studentStatusId: input.student.studentStatusId,
         studentStatusName: input.student.studentStatusName,
       },
-      documentTypeId: input.documentType.id,
-      documentTypeNameSnapshot: input.documentType.documentTypeName,
+      documentTypeId: requestedItems[0].documentTypeId,
+      documentTypeNameSnapshot: documentTypeSummary,
+      requestedItems,
       academicYear: input.academicYear,
-      purpose: input.purpose.trim(),
-      copies: Math.max(1, Number(input.copies) || 1),
+      purpose: combinedPurpose,
+      copies: totalCopies,
       requestDate: serverTimestamp(),
       expectedCompletionDate: expectedDate,
       requestStatusId: input.initialStatus.id,
@@ -152,7 +186,7 @@ export async function createDocumentRequest(input: CreateDocumentRequestInput, a
     tx.set(requestRef, requestData);
     tx.set(publicTrackingRef, {
       requestReferenceNumber: referenceNumber,
-      documentTypeName: input.documentType.documentTypeName,
+      documentTypeName: documentTypeSummary,
       statusId: input.initialStatus.id,
       statusName: input.initialStatus.statusName,
       statusColor: input.initialStatus.color,
@@ -177,20 +211,29 @@ export async function createDocumentRequest(input: CreateDocumentRequestInput, a
       remarks: 'Request created',
     });
 
-    templates.forEach((tpl, idx) => {
-      const reqItemRef = doc(collection(db, COLLECTIONS.requestRequirements));
-      tx.set(reqItemRef, {
-        requestId: requestRef.id,
-        requestReferenceNumber: referenceNumber,
-        requirementId: tpl.id,
-        requirementNameSnapshot: tpl.requirementName,
-        descriptionSnapshot: tpl.description,
-        isMandatorySnapshot: tpl.isMandatory,
-        displayOrder: tpl.displayOrder ?? idx + 1,
-        requirementStatus: 'Pending',
-        remarks: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+    let reqOrder = 1;
+    requestedItems.forEach((reqItem) => {
+      const itemTemplates = allActiveTemplates.filter((tpl) =>
+        templateAppliesToDocumentType(tpl, reqItem.documentTypeId)
+      );
+      itemTemplates.forEach((tpl) => {
+        const reqItemRef = doc(collection(db, COLLECTIONS.requestRequirements));
+        tx.set(reqItemRef, {
+          requestId: requestRef.id,
+          requestReferenceNumber: referenceNumber,
+          requestItemId: reqItem.itemId,
+          documentTypeId: reqItem.documentTypeId,
+          documentTypeNameSnapshot: reqItem.documentTypeNameSnapshot,
+          requirementId: tpl.id,
+          requirementNameSnapshot: tpl.requirementName,
+          descriptionSnapshot: tpl.description,
+          isMandatorySnapshot: tpl.isMandatory,
+          displayOrder: reqOrder++,
+          requirementStatus: 'Pending',
+          remarks: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       });
     });
 
@@ -201,7 +244,7 @@ export async function createDocumentRequest(input: CreateDocumentRequestInput, a
     action: 'CREATE_DOCUMENT_REQUEST',
     entityType: 'documentRequests',
     entityId: createdRequest.id,
-    entityLabel: `${createdRequest.requestReferenceNumber} (${input.documentType.documentTypeName})`,
+    entityLabel: `${createdRequest.requestReferenceNumber} (${documentTypeSummary})`,
     actor,
   });
 

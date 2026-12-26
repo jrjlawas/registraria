@@ -199,8 +199,12 @@ export interface DocumentType {
 
 export interface RequirementTemplate {
   id: string;
-  documentTypeId: string;
-  documentTypeName: string;
+  documentTypeIds: string[];
+  documentTypeNames: string[];
+  /** @deprecated Legacy single-document assignment kept for backward compatibility */
+  documentTypeId?: string;
+  /** @deprecated Legacy single-document assignment kept for backward compatibility */
+  documentTypeName?: string;
   requirementName: string;
   description: string;
   isMandatory: boolean;
@@ -246,6 +250,14 @@ export interface StudentSnapshot {
   studentStatusName: string;
 }
 
+export interface RequestedDocumentItem {
+  itemId: string;
+  documentTypeId: string;
+  documentTypeNameSnapshot: string;
+  copies: number;
+  purpose: string;
+}
+
 export interface DocumentRequest {
   id: string;
   requestReferenceNumber: string;
@@ -256,6 +268,7 @@ export interface DocumentRequest {
   studentSnapshot: StudentSnapshot;
   documentTypeId: string;
   documentTypeNameSnapshot: string;
+  requestedItems?: RequestedDocumentItem[];
   academicYear: string;
   purpose: string;
   copies: number;
@@ -286,6 +299,9 @@ export interface RequestRequirement {
   id: string;
   requestId: string;
   requestReferenceNumber: string;
+  requestItemId?: string;
+  documentTypeId?: string;
+  documentTypeNameSnapshot?: string;
   requirementId: string;
   requirementNameSnapshot: string;
   descriptionSnapshot: string;

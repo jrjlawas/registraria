@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Avatar,
   Box,
   Button,
   Card,
@@ -70,7 +71,7 @@ import type {
 import { PageHeader } from '@/components/common/PageHeader';
 import { getAccountStatusColor, StatusChip } from '@/components/common/StatusChip';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
-import { formatDateTime, getReadableErrorMessage } from '@/utils';
+import { formatDateTime, getInitials, getReadableErrorMessage } from '@/utils';
 
 interface FormState {
   mode: 'create-invite' | 'edit-invite' | 'edit-user';
@@ -218,7 +219,20 @@ export const UsersPage: React.FC = () => {
   const allActions: PermissionAction[] = ['view', 'create', 'edit', 'delete', 'print', 'export', 'import', 'assign', 'approve', 'verify', 'release', 'configure'];
 
   const userColumns: GridColDef<UserProfile>[] = [
-    { field: 'displayName', headerName: 'Full Name', flex: 1.2, minWidth: 180 },
+    {
+      field: 'displayName',
+      headerName: 'Full Name',
+      flex: 1.3,
+      minWidth: 200,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ height: '100%' }}>
+          <Avatar src={row.photoURL || undefined} sx={{ width: 28, height: 28, bgcolor: 'primary.main', fontSize: 11, fontWeight: 700 }}>
+            {getInitials(row.displayName || row.email)}
+          </Avatar>
+          <Typography variant="body2" fontWeight={500} noWrap>{row.displayName}</Typography>
+        </Stack>
+      ),
+    },
     { field: 'email', headerName: 'Google Email', flex: 1.4, minWidth: 210 },
     { field: 'role', headerName: 'Role', width: 110, renderCell: ({ value }) => <StatusChip label={String(value)} hexColor={value === 'Admin' ? '#7C3AED' : '#0284C7'} /> },
     { field: 'departmentName', headerName: 'Department', flex: 1, minWidth: 140, valueFormatter: (v) => v || '—' },
@@ -371,7 +385,15 @@ export const UsersPage: React.FC = () => {
         <DialogContent dividers>
           {viewUser && (
             <Stack spacing={1.5}>
-              <Box><Typography variant="caption" color="text.secondary">Full Name</Typography><Typography variant="body1" fontWeight={600}>{viewUser.displayName}</Typography></Box>
+              <Stack direction="row" spacing={2} alignItems="center">
+                <Avatar src={viewUser.photoURL || undefined} sx={{ width: 56, height: 56, bgcolor: 'primary.main', fontSize: 18, fontWeight: 700 }}>
+                  {getInitials(viewUser.displayName || viewUser.email)}
+                </Avatar>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">Full Name</Typography>
+                  <Typography variant="body1" fontWeight={600}>{viewUser.displayName}</Typography>
+                </Box>
+              </Stack>
               <Box><Typography variant="caption" color="text.secondary">Google Email</Typography><Typography variant="body2">{viewUser.email}</Typography></Box>
               <Box><Typography variant="caption" color="text.secondary">Firebase UID</Typography><Typography variant="body2" fontFamily="monospace" fontSize={12}>{viewUser.uid}</Typography></Box>
               <Stack direction="row" spacing={3}>

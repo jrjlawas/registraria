@@ -448,15 +448,46 @@ export const DocumentRequestDetailPage: React.FC = () => {
                   </Grid>
                   <Grid item xs={12} sm={6}>
                     <Typography variant="caption" color="text.secondary">
-                      Requested Document
+                      Requested Document(s)
                     </Typography>
                     <Typography variant="body1" fontWeight={600}>
                       {request.documentTypeNameSnapshot}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      Copies: {request.copies} • AY {request.academicYear}
+                      Total Copies: {request.copies} • AY {request.academicYear}
                     </Typography>
                   </Grid>
+                  {request.requestedItems && request.requestedItems.length > 0 && (
+                    <Grid item xs={12}>
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.75 }}>
+                        Requested Document Breakdown ({request.requestedItems.length})
+                      </Typography>
+                      <TableContainer component={Paper} variant="outlined">
+                        <Table size="small">
+                          <TableHead>
+                            <TableRow>
+                              <TableCell>#</TableCell>
+                              <TableCell>Document Type</TableCell>
+                              <TableCell width={90}>Copies</TableCell>
+                              <TableCell>Purpose</TableCell>
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {request.requestedItems.map((item, idx) => (
+                              <TableRow key={item.itemId}>
+                                <TableCell>{idx + 1}</TableCell>
+                                <TableCell sx={{ fontWeight: 600 }}>
+                                  {item.documentTypeNameSnapshot}
+                                </TableCell>
+                                <TableCell>{item.copies}</TableCell>
+                                <TableCell>{item.purpose || '—'}</TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </TableContainer>
+                    </Grid>
+                  )}
                   <Grid item xs={12} sm={4}>
                     <Typography variant="caption" color="text.secondary">
                       Request Date
@@ -527,6 +558,7 @@ export const DocumentRequestDetailPage: React.FC = () => {
                 <Table size="small">
                   <TableHead>
                     <TableRow>
+                      <TableCell>Document</TableCell>
                       <TableCell>Requirement</TableCell>
                       <TableCell>Type</TableCell>
                       <TableCell>Status</TableCell>
@@ -538,13 +570,16 @@ export const DocumentRequestDetailPage: React.FC = () => {
                   <TableBody>
                     {requirements.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                        <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
                           No requirements attached to this request.
                         </TableCell>
                       </TableRow>
                     ) : (
                       requirements.map((req) => (
                         <TableRow key={req.id} hover>
+                          <TableCell sx={{ fontWeight: 500 }}>
+                            {req.documentTypeNameSnapshot || request.documentTypeNameSnapshot}
+                          </TableCell>
                           <TableCell>
                             <Typography variant="body2" fontWeight={600}>
                               {req.requirementNameSnapshot}

@@ -77,7 +77,7 @@ service cloud.firestore {
         && request.resource.data.departmentId == get(/databases/$(database)/documents/userInvites/$(normalizedAuthEmail())).data.departmentId
       );
 
-      // Users can update only lastLoginAt/photoURL on their own doc; never role, permissions, or status
+      // Users can update only lastLoginAt/photoURL/updatedAt on their own doc; never role, permissions, or status
       allow update: if (
         isAdmin() && !(
           request.auth.uid == uid && (
@@ -90,7 +90,11 @@ service cloud.firestore {
         isActiveUser()
         && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['lastLoginAt', 'photoURL'])
+            .hasOnly(['lastLoginAt', 'photoURL', 'updatedAt'])
+        && (!('photoURL' in request.resource.data) || (
+          request.resource.data.photoURL is string
+          && request.resource.data.photoURL.size() <= 700000
+        ))
       );
 
       allow delete: if isAdmin() && request.auth.uid != uid;

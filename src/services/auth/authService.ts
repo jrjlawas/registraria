@@ -115,7 +115,7 @@ export async function verifyAndResolveUserProfile(
     try {
       await updateDoc(userRef, {
         lastLoginAt: serverTimestamp(),
-        photoURL: firebaseUser.photoURL ?? profile.photoURL ?? '',
+        photoURL: profile.photoURL || firebaseUser.photoURL || '',
       });
     } catch {
       // Non-fatal

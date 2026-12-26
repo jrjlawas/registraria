@@ -180,3 +180,59 @@ export function getInitials(name: string): string {
   if (parts.length === 1) return parts[0][0].toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
+
+const ALLOWED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+/**
+ * Center-crops an uploaded image file to a square, resizes it to `size`x`size`,
+ * and returns a compact Base64 Data URL suitable for storing in Firestore.
+ */
+export function fileToBase64Avatar(
+  file: File,
+  options: { size?: number; quality?: number; maxSourceBytes?: number } = {}
+): Promise<string> {
+  const { size = 256, quality = 0.85, maxSourceBytes = 5 * 1024 * 1024 } = options;
+
+  if (!ALLOWED_AVATAR_TYPES.includes(file.type)) {
+    return Promise.reject(
+      new Error('Please select a PNG, JPEG, WebP, or GIF image.')
+    );
+  }
+  if (file.size > maxSourceBytes) {
+    return Promise.reject(
+      new Error('Selected image must be 5 MB or smaller.')
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read the selected image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('The selected file is not a valid image.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Unable to initialize image processor.'));
+          return;
+        }
+
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, size, size);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}

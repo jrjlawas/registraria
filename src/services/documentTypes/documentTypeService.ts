@@ -8,7 +8,6 @@ import {
   query,
   serverTimestamp,
   updateDoc,
-  where,
   writeBatch,
 } from 'firebase/firestore';
 import { requireDb } from '@/services/firebase/config';
@@ -52,11 +51,35 @@ export async function updateDocumentType(
   await logAudit({ action: 'UPDATE_DOCUMENT_TYPE', entityType: 'documentTypes', entityId: id, entityLabel: input.documentTypeName, actor });
 }
 
+export function templateAppliesToDocumentType(
+  tpl: Pick<RequirementTemplate, 'documentTypeIds' | 'documentTypeId'>,
+  documentTypeId: string
+): boolean {
+  if (!documentTypeId) return false;
+  if (Array.isArray(tpl.documentTypeIds) && tpl.documentTypeIds.length > 0) {
+    return tpl.documentTypeIds.includes(documentTypeId);
+  }
+  return tpl.documentTypeId === documentTypeId;
+}
+
 export async function seedDefaultDocumentTypesAndRequirements(actor: UserProfile): Promise<void> {
   const db = requireDb();
   const existing = await fetchDocumentTypes(false);
   if (existing.length > 0) return;
   const batch = writeBatch(db);
+
+  // Deduplicate shared requirements across document types so they are reusable out of the box
+  const groupedReqs = new Map<
+    string,
+    {
+      requirementName: string;
+      description: string;
+      isMandatory: boolean;
+      documentTypeIds: string[];
+      documentTypeNames: string[];
+    }
+  >();
+
   for (const dt of INITIAL_DOCUMENT_TYPES) {
     const dtRef = doc(collection(db, COLLECTIONS.documentTypes));
     batch.set(dtRef, {
@@ -72,34 +95,58 @@ export async function seedDefaultDocumentTypesAndRequirements(actor: UserProfile
       updatedAt: serverTimestamp(),
       createdBy: actor.uid,
     });
-    dt.requirements.forEach((req, idx) => {
-      const reqRef = doc(collection(db, COLLECTIONS.requirementTemplates));
-      batch.set(reqRef, {
-        documentTypeId: dtRef.id,
-        documentTypeName: dt.documentTypeName,
-        requirementName: req.requirementName,
-        description: req.description,
-        isMandatory: req.isMandatory,
-        displayOrder: idx + 1,
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        createdBy: actor.uid,
-      });
+
+    dt.requirements.forEach((req) => {
+      const key = req.requirementName.trim().toLowerCase();
+      const existingReq = groupedReqs.get(key);
+      if (existingReq) {
+        existingReq.documentTypeIds.push(dtRef.id);
+        existingReq.documentTypeNames.push(dt.documentTypeName);
+        existingReq.isMandatory = existingReq.isMandatory || req.isMandatory;
+      } else {
+        groupedReqs.set(key, {
+          requirementName: req.requirementName,
+          description: req.description,
+          isMandatory: req.isMandatory,
+          documentTypeIds: [dtRef.id],
+          documentTypeNames: [dt.documentTypeName],
+        });
+      }
     });
   }
+
+  let order = 1;
+  for (const req of groupedReqs.values()) {
+    const reqRef = doc(collection(db, COLLECTIONS.requirementTemplates));
+    batch.set(reqRef, {
+      documentTypeIds: req.documentTypeIds,
+      documentTypeNames: req.documentTypeNames,
+      requirementName: req.requirementName,
+      description: req.description,
+      isMandatory: req.isMandatory,
+      displayOrder: order++,
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      createdBy: actor.uid,
+    });
+  }
+
   await batch.commit();
   await logAudit({ action: 'SEED_DOCUMENT_TYPES', entityType: 'documentTypes', entityId: 'defaults', entityLabel: 'Default Document Types & Requirements', actor });
 }
 
 export async function fetchRequirementTemplates(documentTypeId?: string, onlyActive = false): Promise<RequirementTemplate[]> {
   const db = requireDb();
-  const q = documentTypeId
-    ? query(collection(db, COLLECTIONS.requirementTemplates), where('documentTypeId', '==', documentTypeId), orderBy('displayOrder', 'asc'))
-    : query(collection(db, COLLECTIONS.requirementTemplates), orderBy('displayOrder', 'asc'));
-  const snap = await getDocs(q);
-  const all = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RequirementTemplate, 'id'>) }));
-  return onlyActive ? all.filter((item) => item.isActive) : all;
+  const snap = await getDocs(query(collection(db, COLLECTIONS.requirementTemplates), orderBy('displayOrder', 'asc')));
+  let all = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RequirementTemplate, 'id'>) }));
+  if (onlyActive) {
+    all = all.filter((item) => item.isActive);
+  }
+  if (documentTypeId) {
+    all = all.filter((item) => templateAppliesToDocumentType(item, documentTypeId));
+  }
+  return all;
 }
 
 export async function createRequirementTemplate(
@@ -108,13 +155,46 @@ export async function createRequirementTemplate(
 ): Promise<string> {
   const db = requireDb();
   const docRef = await addDoc(collection(db, COLLECTIONS.requirementTemplates), {
-    ...input,
+    ...stripUndefined(input as unknown as Record<string, unknown>),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     createdBy: actor.uid,
   });
-  await logAudit({ action: 'CREATE_REQUIREMENT_TEMPLATE', entityType: 'requirementTemplates', entityId: docRef.id, entityLabel: `${input.documentTypeName}: ${input.requirementName}`, actor });
+  await logAudit({
+    action: 'CREATE_REQUIREMENT_TEMPLATE',
+    entityType: 'requirementTemplates',
+    entityId: docRef.id,
+    entityLabel: `${input.requirementName} (${input.documentTypeNames.join(', ')})`,
+    actor,
+  });
   return docRef.id;
+}
+
+export async function bulkCreateRequirementTemplates(
+  inputs: Array<Omit<RequirementTemplate, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>>,
+  actor: UserProfile
+): Promise<number> {
+  if (inputs.length === 0) return 0;
+  const db = requireDb();
+  const batch = writeBatch(db);
+  for (const input of inputs) {
+    const docRef = doc(collection(db, COLLECTIONS.requirementTemplates));
+    batch.set(docRef, {
+      ...stripUndefined(input as unknown as Record<string, unknown>),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      createdBy: actor.uid,
+    });
+  }
+  await batch.commit();
+  await logAudit({
+    action: 'BULK_CREATE_REQUIREMENT_TEMPLATES',
+    entityType: 'requirementTemplates',
+    entityId: 'bulk',
+    entityLabel: `${inputs.length} requirement template(s) created`,
+    actor,
+  });
+  return inputs.length;
 }
 
 export async function updateRequirementTemplate(
