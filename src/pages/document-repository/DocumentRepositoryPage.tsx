@@ -34,11 +34,12 @@ import { usePermissions } from '@/contexts/PermissionContext';
 import {
   createRepositoryDocument,
   deleteRepositoryDocument,
-  fetchDocuments,
+  fetchDocumentsPage,
   fetchStorageLocations,
   updateRepositoryDocument,
   type RepositoryDocumentInput,
 } from '@/services/documents/documentService';
+import type { PageCursor } from '@/services/firebase/pagination';
 import { fetchStudents } from '@/services/students/studentService';
 import { fetchDocumentTypes } from '@/services/documentTypes/documentTypeService';
 import { ACADEMIC_YEARS, PHYSICAL_AVAILABILITY_STATUSES } from '@/config/constants';
@@ -55,6 +56,9 @@ import {
   StatusChip,
 } from '@/components/common/StatusChip';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
+import { LoadMoreBar } from '@/components/common/LoadMoreBar';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   exportRowsToCsv,
   getReadableErrorMessage,
@@ -74,12 +78,16 @@ export const DocumentRepositoryPage: React.FC = () => {
   const canPrint = can('documentRepository', 'print');
 
   const [documents, setDocuments] = useState<RepositoryDocument[]>([]);
+  const [cursor, setCursor] = useState<PageCursor>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [students, setStudents] = useState<Student[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
   const [locations, setLocations] = useState<StorageLocation[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 200);
   const [docTypeFilter, setDocTypeFilter] = useState('');
   const [yearFilter, setYearFilter] = useState('');
 
@@ -110,13 +118,15 @@ export const DocumentRepositoryPage: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [docs, studs, dts, locs] = await Promise.all([
-        fetchDocuments(),
+      const [page, studs, dts, locs] = await Promise.all([
+        fetchDocumentsPage(250, null),
         fetchStudents(),
         fetchDocumentTypes(false),
         fetchStorageLocations(true),
       ]);
-      setDocuments(docs);
+      setDocuments(page.items);
+      setCursor(page.lastDoc);
+      setHasMore(page.hasMore);
       setStudents(studs);
       setDocTypes(dts);
       setLocations(locs);
@@ -127,12 +137,27 @@ export const DocumentRepositoryPage: React.FC = () => {
     }
   }, [enqueueSnackbar]);
 
+  const handleLoadMore = async () => {
+    if (!hasMore || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchDocumentsPage(250, cursor);
+      setDocuments((prev) => [...prev, ...page.items]);
+      setCursor(page.lastDoc);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const filteredDocs = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return documents.filter((d) => {
       if (docTypeFilter && d.documentTypeId !== docTypeFilter) return false;
       if (yearFilter && d.academicYear !== yearFilter) return false;
@@ -147,7 +172,7 @@ export const DocumentRepositoryPage: React.FC = () => {
       }
       return true;
     });
-  }, [documents, search, docTypeFilter, yearFilter]);
+  }, [documents, debouncedSearch, docTypeFilter, yearFilter]);
 
   const openCreate = () => {
     setEditing(null);
@@ -373,6 +398,8 @@ export const DocumentRepositoryPage: React.FC = () => {
     },
   ];
 
+  if (loading) return <SkeletonLoader variant="table" />;
+
   return (
     <Box>
       <PageHeader
@@ -462,15 +489,23 @@ export const DocumentRepositoryPage: React.FC = () => {
         </Grid>
       </Card>
 
-      <Card sx={{ height: 580 }}>
-        <DataGrid
-          rows={filteredDocs}
-          columns={columns}
-          loading={loading}
-          pageSizeOptions={[10, 25, 50]}
-          initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-          disableRowSelectionOnClick
-          sx={{ border: 0 }}
+      <Card>
+        <Box sx={{ height: 580 }}>
+          <DataGrid
+            rows={filteredDocs}
+            columns={columns}
+            loading={loading}
+            pageSizeOptions={[25, 50, 100]}
+            initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+            disableRowSelectionOnClick
+            sx={{ border: 0 }}
+          />
+        </Box>
+        <LoadMoreBar
+          loadedCount={documents.length}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={handleLoadMore}
         />
       </Card>
 

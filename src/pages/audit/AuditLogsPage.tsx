@@ -17,10 +17,14 @@ import SearchIcon from '@mui/icons-material/Search';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import { useSnackbar } from 'notistack';
 import { usePermissions } from '@/contexts/PermissionContext';
-import { fetchAuditLogs } from '@/services/audit/auditService';
+import { fetchAuditLogsPage } from '@/services/audit/auditService';
+import type { PageCursor } from '@/services/firebase/pagination';
 import type { AuditLog } from '@/types';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusChip } from '@/components/common/StatusChip';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
+import { LoadMoreBar } from '@/components/common/LoadMoreBar';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { exportRowsToCsv, formatDateTime, getReadableErrorMessage } from '@/utils';
 
 export const AuditLogsPage: React.FC = () => {
@@ -29,21 +33,42 @@ export const AuditLogsPage: React.FC = () => {
   const canExport = can('auditLogs', 'export');
 
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [cursor, setCursor] = useState<PageCursor>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 200);
   const [entityFilter, setEntityFilter] = useState('');
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await fetchAuditLogs({ maxResults: 300 });
-      setLogs(data);
+      const page = await fetchAuditLogsPage(250, null);
+      setLogs(page.items);
+      setCursor(page.lastDoc);
+      setHasMore(page.hasMore);
     } catch (err) {
       enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
     } finally {
       setLoading(false);
     }
   }, [enqueueSnackbar]);
+
+  const handleLoadMore = async () => {
+    if (!hasMore || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchAuditLogsPage(250, cursor);
+      setLogs((prev) => [...prev, ...page.items]);
+      setCursor(page.lastDoc);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -55,7 +80,7 @@ export const AuditLogsPage: React.FC = () => {
   );
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return logs.filter((l) => {
       if (entityFilter && l.entityType !== entityFilter) return false;
       if (q) {
@@ -68,7 +93,7 @@ export const AuditLogsPage: React.FC = () => {
       }
       return true;
     });
-  }, [logs, search, entityFilter]);
+  }, [logs, debouncedSearch, entityFilter]);
 
   const handleExport = () => {
     exportRowsToCsv(
@@ -128,6 +153,8 @@ export const AuditLogsPage: React.FC = () => {
     { field: 'remarks', headerName: 'Remarks', flex: 1, minWidth: 140 },
   ];
 
+  if (loading) return <SkeletonLoader variant="table" />;
+
   return (
     <Box>
       <PageHeader
@@ -184,15 +211,23 @@ export const AuditLogsPage: React.FC = () => {
         </Grid>
       </Card>
 
-      <Card sx={{ height: 590 }}>
-        <DataGrid
-          rows={filtered}
-          columns={columns}
-          loading={loading}
-          pageSizeOptions={[25, 50, 100]}
-          initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-          disableRowSelectionOnClick
-          sx={{ border: 0 }}
+      <Card>
+        <Box sx={{ height: 590 }}>
+          <DataGrid
+            rows={filtered}
+            columns={columns}
+            loading={loading}
+            pageSizeOptions={[25, 50, 100]}
+            initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+            disableRowSelectionOnClick
+            sx={{ border: 0 }}
+          />
+        </Box>
+        <LoadMoreBar
+          loadedCount={logs.length}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={handleLoadMore}
         />
       </Card>
     </Box>

@@ -9,6 +9,7 @@ import {
   where,
   type QueryConstraint,
 } from 'firebase/firestore';
+import { fetchCollectionPage, type PageCursor, type PaginatedResult } from '@/services/firebase/pagination';
 import { requireDb } from '@/services/firebase/config';
 import { COLLECTIONS } from '@/config/constants';
 import type { AuditLog, UserProfile } from '@/types';
@@ -65,4 +66,16 @@ export async function fetchAuditLogs(filter: AuditLogFilter = {}): Promise<Audit
 
   const snap = await getDocs(query(collection(db, COLLECTIONS.auditLogs), ...constraints));
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLog, 'id'>) }));
+}
+
+export async function fetchAuditLogsPage(
+  pageSize = 250,
+  cursor: PageCursor = null
+): Promise<PaginatedResult<AuditLog>> {
+  return fetchCollectionPage<AuditLog>(
+    COLLECTIONS.auditLogs,
+    [orderBy('timestamp', 'desc')],
+    pageSize,
+    cursor
+  );
 }

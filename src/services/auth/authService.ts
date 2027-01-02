@@ -1,5 +1,9 @@
 import {
   getRedirectResult,
+  isSignInWithEmailLink,
+  sendSignInLinkToEmail,
+  signInWithEmailAndPassword,
+  signInWithEmailLink,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -56,7 +60,18 @@ export function getStatusError(status: UserProfile['status']): AuthAccessError |
 }
 
 export const UNPROVISIONED_MESSAGE =
-  'Your Google account has not been registered in Registraria. Please contact the system administrator.';
+  'Your account has not been registered in Registraria. Please contact the system administrator.';
+
+const MAGIC_LINK_EMAIL_KEY = 'registraria.magicLinkEmail';
+export const USERNAME_SYNTHETIC_DOMAIN = 'registraria.local';
+
+export function resolveLoginIdentifierToEmail(identifier: string): string {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('@')) return normalizeEmail(clean);
+  const safeUser = clean.replace(/[^a-z0-9._-]/g, '');
+  return safeUser ? `${safeUser}@${USERNAME_SYNTHETIC_DOMAIN}` : '';
+}
 
 export async function signInWithGoogle(): Promise<FirebaseUser | null> {
   const auth = requireAuth();
@@ -77,6 +92,68 @@ export async function signInWithGoogle(): Promise<FirebaseUser | null> {
   }
 }
 
+export async function signInWithUsernamePassword(
+  identifier: string,
+  password: string
+): Promise<FirebaseUser> {
+  const auth = requireAuth();
+  const authEmail = resolveLoginIdentifierToEmail(identifier);
+  if (!authEmail) {
+    throw new Error('Please enter a valid username or email address.');
+  }
+  const credential = await signInWithEmailAndPassword(auth, authEmail, password);
+  return credential.user;
+}
+
+export async function sendEmailMagicLink(email: string): Promise<void> {
+  const auth = requireAuth();
+  const normalized = normalizeEmail(email);
+  await sendSignInLinkToEmail(auth, normalized, {
+    url: `${window.location.origin}/login`,
+    handleCodeInApp: true,
+  });
+  try {
+    localStorage.setItem(MAGIC_LINK_EMAIL_KEY, normalized);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isMagicLinkCallback(): boolean {
+  try {
+    const auth = requireAuth();
+    return isSignInWithEmailLink(auth, window.location.href);
+  } catch {
+    return false;
+  }
+}
+
+export function getSavedMagicLinkEmail(): string {
+  try {
+    return localStorage.getItem(MAGIC_LINK_EMAIL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export async function completeEmailMagicLinkSignIn(
+  emailOverride?: string
+): Promise<FirebaseUser | null> {
+  const auth = requireAuth();
+  if (!isSignInWithEmailLink(auth, window.location.href)) return null;
+  const email = normalizeEmail(emailOverride || getSavedMagicLinkEmail());
+  if (!email) {
+    throw new Error('Please enter your email address to complete Magic Link sign-in.');
+  }
+  const credential = await signInWithEmailLink(auth, email, window.location.href);
+  try {
+    localStorage.removeItem(MAGIC_LINK_EMAIL_KEY);
+  } catch {
+    // ignore
+  }
+  return credential.user;
+}
+
 export async function resolveGoogleRedirectResult(): Promise<FirebaseUser | null> {
   const auth = requireAuth();
   const result = await getRedirectResult(auth);
@@ -93,10 +170,11 @@ export async function verifyAndResolveUserProfile(
 ): Promise<UserProfile> {
   const db = requireDb();
 
-  if (!firebaseUser.email || !firebaseUser.emailVerified) {
+  const isGoogleProvider = firebaseUser.providerData.some((p) => p.providerId === 'google.com');
+  if (!firebaseUser.email || (isGoogleProvider && !firebaseUser.emailVerified)) {
     throw new AuthAccessError(
       'unverified-email',
-      'Your Google account email address must be verified before signing in to Registraria.'
+      'Your account email address must be verified before signing in to Registraria.'
     );
   }
 
@@ -146,13 +224,23 @@ export async function verifyAndResolveUserProfile(
       uid: firebaseUser.uid,
       email: invite.email,
       normalizedEmail: normalized,
+      username: invite.username ?? '',
+      normalizedUsername: invite.normalizedUsername ?? '',
       firstName: invite.firstName,
       lastName: invite.lastName,
       displayName,
       photoURL: firebaseUser.photoURL ?? '',
+      contactNumber: invite.contactNumber ?? '',
+      employeeId: invite.employeeId ?? '',
       role: invite.role,
-      departmentId: invite.departmentId,
-      departmentName: invite.departmentName,
+      roleIds: invite.roleIds ?? [],
+      roleNames: invite.roleNames ?? [],
+      departmentId: invite.primaryDepartmentId || invite.departmentId || '',
+      departmentName: invite.primaryDepartmentName || invite.departmentName || '',
+      departmentIds: invite.departmentIds ?? (invite.departmentId ? [invite.departmentId] : []),
+      departmentNames: invite.departmentNames ?? (invite.departmentName ? [invite.departmentName] : []),
+      primaryDepartmentId: invite.primaryDepartmentId || invite.departmentId || '',
+      primaryDepartmentName: invite.primaryDepartmentName || invite.departmentName || '',
       permissions: invite.permissions,
       status: invite.status,
       createdAt: serverTimestamp(),

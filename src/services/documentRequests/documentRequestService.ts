@@ -14,6 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { addDays, format } from 'date-fns';
+import { fetchCollectionPage, type PageCursor, type PaginatedResult } from '@/services/firebase/pagination';
 import { requireDb } from '@/services/firebase/config';
 import { COLLECTIONS } from '@/config/constants';
 import type {
@@ -56,6 +57,18 @@ export async function fetchDocumentRequests(maxResults = 500): Promise<DocumentR
   const db = requireDb();
   const snap = await getDocs(query(collection(db, COLLECTIONS.documentRequests), orderBy('createdAt', 'desc'), limit(maxResults)));
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DocumentRequest, 'id'>) }));
+}
+
+export async function fetchDocumentRequestsPage(
+  pageSize = 250,
+  cursor: PageCursor = null
+): Promise<PaginatedResult<DocumentRequest>> {
+  return fetchCollectionPage<DocumentRequest>(
+    COLLECTIONS.documentRequests,
+    [orderBy('createdAt', 'desc')],
+    pageSize,
+    cursor
+  );
 }
 
 export async function fetchDocumentRequestsByStudent(studentDocId: string): Promise<DocumentRequest[]> {
@@ -176,6 +189,10 @@ export async function createDocumentRequest(input: CreateDocumentRequestInput, a
       studentFacingMessage,
       trackingToken,
       trackingActive: true,
+      facilitatorUid: input.items[0].documentType.defaultFacilitatorUid || '',
+      facilitatorName: input.items[0].documentType.defaultFacilitatorName || '',
+      assignedDepartmentId: input.items[0].documentType.associatedDepartmentId || '',
+      assignedDepartmentName: input.items[0].documentType.associatedDepartmentName || '',
       createdBy: actor.uid,
       createdByName: actor.displayName || actor.email,
       createdAt: serverTimestamp(),
@@ -247,6 +264,18 @@ export async function createDocumentRequest(input: CreateDocumentRequestInput, a
     entityLabel: `${createdRequest.requestReferenceNumber} (${documentTypeSummary})`,
     actor,
   });
+
+  // Initialize active workflow instance if configured on the primary Document Type
+  try {
+    const primaryDocType = input.items[0].documentType;
+    const hasPendingReqs = requestedItems.some((reqItem) =>
+      allActiveTemplates.some((tpl) => templateAppliesToDocumentType(tpl, reqItem.documentTypeId))
+    );
+    const { initializeWorkflowForRequest } = await import('@/services/workflows/workflowExecutionService');
+    await initializeWorkflowForRequest(createdRequest, primaryDocType, hasPendingReqs, actor);
+  } catch (wfErr) {
+    console.warn('Workflow initialization skipped or failed:', wfErr);
+  }
 
   return createdRequest;
 }
@@ -453,4 +482,82 @@ export async function addRequestNote(request: DocumentRequest, noteContent: stri
   });
   await logAudit({ action: 'ADD_REQUEST_NOTE', entityType: 'requestNotes', entityId: docRef.id, entityLabel: `${request.requestReferenceNumber} (${noteType})`, actor });
   return docRef.id;
+}
+
+async function deleteCollectionInBatches(collectionName: string): Promise<number> {
+  const db = requireDb();
+  let deleted = 0;
+  while (true) {
+    const snap = await getDocs(query(collection(db, collectionName), limit(400)));
+    if (snap.empty) break;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    deleted += snap.size;
+  }
+  return deleted;
+}
+
+export interface PurgeRequestsResult {
+  requestsDeleted: number;
+  requirementsDeleted: number;
+  statusHistoryDeleted: number;
+}
+
+/**
+ * Deletes all logged Document Requests, their Request Requirements,
+ * their Request Status History, and their associated Public Tracking records.
+ */
+export async function purgeAllDocumentRequestRecords(
+  actor: UserProfile
+): Promise<PurgeRequestsResult> {
+  if (actor.role !== 'Admin') {
+    throw new Error('Only Administrators can purge all document request records.');
+  }
+  const db = requireDb();
+
+  // Delete documentRequests and their corresponding publicTracking docs by known token ID
+  let requestsDeleted = 0;
+  while (true) {
+    const snap = await getDocs(
+      query(collection(db, COLLECTIONS.documentRequests), limit(200))
+    );
+    if (snap.empty) break;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => {
+      const data = d.data() as { trackingToken?: string };
+      if (data.trackingToken) {
+        batch.delete(doc(db, COLLECTIONS.publicTracking, data.trackingToken));
+      }
+      batch.delete(d.ref);
+    });
+    await batch.commit();
+    requestsDeleted += snap.size;
+  }
+
+  const requirementsDeleted = await deleteCollectionInBatches(
+    COLLECTIONS.requestRequirements
+  );
+  const statusHistoryDeleted = await deleteCollectionInBatches(
+    COLLECTIONS.requestStatusHistory
+  );
+
+  await logAudit({
+    action: 'PURGE_ALL_DOCUMENT_REQUESTS',
+    entityType: 'documentRequests',
+    entityId: 'all',
+    entityLabel: 'Purged all document requests, requirements, and status history',
+    newValue: {
+      requestsDeleted,
+      requirementsDeleted,
+      statusHistoryDeleted,
+    },
+    actor,
+  });
+
+  return {
+    requestsDeleted,
+    requirementsDeleted,
+    statusHistoryDeleted,
+  };
 }

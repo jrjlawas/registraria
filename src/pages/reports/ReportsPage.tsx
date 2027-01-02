@@ -54,7 +54,7 @@ import type {
 } from '@/types';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SchoolBrandLogo } from '@/components/common/SchoolBrandLogo';
-import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import {
   daysBetween,
   exportRowsToCsv,
@@ -278,7 +278,7 @@ export const ReportsPage: React.FC = () => {
     }
   };
 
-  if (loading) return <LoadingScreen message="Generating reports..." />;
+  if (loading) return <SkeletonLoader variant="dashboard" />;
 
   return (
     <Box>
@@ -425,6 +425,7 @@ export const ReportsPage: React.FC = () => {
             <Tab label="Request & Processing Reports" />
             <Tab label="Personnel & Department Workload" />
             <Tab label="Student Population Reports" />
+            <Tab label="Workflow & Facilitator Analytics" />
           </Tabs>
         </Card>
       </Box>
@@ -590,6 +591,100 @@ export const ReportsPage: React.FC = () => {
                     </BarChart>
                   </ResponsiveContainer>
                 </Box>
+              </CardContent>
+            </Card>
+          </Grid>
+        </Grid>
+      )}
+
+      {tab === 3 && (
+        <Grid container spacing={2.5}>
+          <Grid item xs={12} md={6}>
+            <Card>
+              <CardContent>
+                <Typography variant="subtitle1" gutterBottom>
+                  Requests by Facilitator
+                </Typography>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Facilitator</TableCell>
+                        <TableCell align="right">Total</TableCell>
+                        <TableCell align="right">Completed</TableCell>
+                        <TableCell align="right">Active</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {(() => {
+                        const map = new Map<string, { name: string; total: number; completed: number; active: number }>();
+                        filteredRequests.forEach((r) => {
+                          const name = r.facilitatorName || r.assignedPersonnelName || 'Unassigned';
+                          const cur = map.get(name) || { name, total: 0, completed: 0, active: 0 };
+                          cur.total += 1;
+                          if (r.requestStatusCategorySnapshot === 'Completed' || r.requestStatusCategorySnapshot === 'Closed') cur.completed += 1;
+                          else cur.active += 1;
+                          map.set(name, cur);
+                        });
+                        return Array.from(map.values()).map((row) => (
+                          <TableRow key={row.name}>
+                            <TableCell>{row.name}</TableCell>
+                            <TableCell align="right">{row.total}</TableCell>
+                            <TableCell align="right">{row.completed}</TableCell>
+                            <TableCell align="right">{row.active}</TableCell>
+                          </TableRow>
+                        ));
+                      })()}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </CardContent>
+            </Card>
+          </Grid>
+          <Grid item xs={12} md={6}>
+            <Card>
+              <CardContent>
+                <Typography variant="subtitle1" gutterBottom>
+                  Requests by Assigned Department
+                </Typography>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Department</TableCell>
+                        <TableCell align="right">Total</TableCell>
+                        <TableCell align="right">Avg Turnaround (Days)</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {(() => {
+                        const map = new Map<string, { name: string; total: number; daysSum: number; daysCount: number }>();
+                        filteredRequests.forEach((r) => {
+                          const name = r.assignedDepartmentName || 'Unassigned';
+                          const cur = map.get(name) || { name, total: 0, daysSum: 0, daysCount: 0 };
+                          cur.total += 1;
+                          if (r.releasedAt || r.completedAt) {
+                            const d = daysBetween(r.requestDate, r.releasedAt || r.completedAt);
+                            if (d !== null) {
+                              cur.daysSum += d;
+                              cur.daysCount += 1;
+                            }
+                          }
+                          map.set(name, cur);
+                        });
+                        return Array.from(map.values()).map((row) => (
+                          <TableRow key={row.name}>
+                            <TableCell>{row.name}</TableCell>
+                            <TableCell align="right">{row.total}</TableCell>
+                            <TableCell align="right">
+                              {row.daysCount > 0 ? (row.daysSum / row.daysCount).toFixed(1) : '—'}
+                            </TableCell>
+                          </TableRow>
+                        ));
+                      })()}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
               </CardContent>
             </Card>
           </Grid>

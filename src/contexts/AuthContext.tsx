@@ -4,9 +4,12 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '@/services/firebase/config';
 import {
   AuthAccessError,
+  completeEmailMagicLinkSignIn,
   getStatusError,
   resolveGoogleRedirectResult,
+  sendEmailMagicLink,
   signInWithGoogle,
+  signInWithUsernamePassword,
   signOutUser,
   verifyAndResolveUserProfile,
 } from '@/services/auth/authService';
@@ -20,6 +23,9 @@ interface AuthContextValue {
   loading: boolean;
   authError: string | null;
   signIn: () => Promise<void>;
+  signInWithPassword: (email: string, password: string) => Promise<void>;
+  sendMagicLink: (email: string) => Promise<void>;
+  completeMagicLink: (emailOverride?: string) => Promise<void>;
   signOut: () => Promise<void>;
   clearAuthError: () => void;
 }
@@ -30,6 +36,9 @@ const AuthContext = createContext<AuthContextValue>({
   loading: true,
   authError: null,
   signIn: async () => {},
+  signInWithPassword: async () => {},
+  sendMagicLink: async () => {},
+  completeMagicLink: async () => {},
   signOut: async () => {},
   clearAuthError: () => {},
 });
@@ -129,6 +138,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const signInWithPassword = useCallback(async (email: string, password: string) => {
+    setAuthError(null);
+    setLoading(true);
+    try {
+      await signInWithUsernamePassword(email, password);
+    } catch (err) {
+      setAuthError(getReadableErrorMessage(err));
+      setLoading(false);
+    }
+  }, []);
+
+  const sendMagicLink = useCallback(async (email: string) => {
+    setAuthError(null);
+    await sendEmailMagicLink(email);
+  }, []);
+
+  const completeMagicLink = useCallback(async (emailOverride?: string) => {
+    setAuthError(null);
+    setLoading(true);
+    try {
+      await completeEmailMagicLinkSignIn(emailOverride);
+    } catch (err) {
+      setAuthError(getReadableErrorMessage(err));
+      setLoading(false);
+      throw err;
+    }
+  }, []);
+
   const signOut = useCallback(async () => {
     setLoading(true);
     try {
@@ -144,8 +181,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ firebaseUser, userProfile, loading, authError, signIn, signOut, clearAuthError }),
-    [firebaseUser, userProfile, loading, authError, signIn, signOut, clearAuthError]
+    () => ({
+      firebaseUser,
+      userProfile,
+      loading,
+      authError,
+      signIn,
+      signInWithPassword,
+      sendMagicLink,
+      completeMagicLink,
+      signOut,
+      clearAuthError,
+    }),
+    [
+      firebaseUser,
+      userProfile,
+      loading,
+      authError,
+      signIn,
+      signInWithPassword,
+      sendMagicLink,
+      completeMagicLink,
+      signOut,
+      clearAuthError,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

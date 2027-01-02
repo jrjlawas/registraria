@@ -42,7 +42,7 @@ import { fetchDocumentsByStudent } from '@/services/documents/documentService';
 import { fetchPrograms } from '@/services/settings/settingsService';
 import { ACADEMIC_YEARS, YEAR_LEVELS } from '@/config/constants';
 import type { DocumentRequest, Program, RepositoryDocument, Student, StudentAcademicHistory, StudentStatus } from '@/types';
-import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { PageHeader } from '@/components/common/PageHeader';
 import { getAvailabilityColor, StatusChip } from '@/components/common/StatusChip';
 import { SchoolBrandLogo } from '@/components/common/SchoolBrandLogo';
@@ -97,7 +97,7 @@ export const StudentProfilePage: React.FC = () => {
     } catch (err) { enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' }); }
   };
 
-  if (loading) return <LoadingScreen message="Loading student profile..." />;
+  if (loading) return <SkeletonLoader variant="detail" />;
   if (!student) {
     return (
       <Box sx={{ py: 6, textAlign: 'center' }}>

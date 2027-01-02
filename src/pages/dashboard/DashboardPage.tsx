@@ -70,7 +70,7 @@ import type {
 } from '@/types';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusChip } from '@/components/common/StatusChip';
-import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import {
   formatDate,
   formatDateTime,
@@ -158,6 +158,21 @@ export const DashboardPage: React.FC = () => {
     const readyForRelease = filteredRequests.filter((r) =>
       r.requestStatusNameSnapshot.toLowerCase().includes('ready for release')
     ).length;
+    const pendingApproval = filteredRequests.filter((r) =>
+      r.requestStatusNameSnapshot.toLowerCase().includes('approval') ||
+      r.currentWorkflowStepName?.toLowerCase().includes('approval')
+    ).length;
+    const unassignedRequests = filteredRequests.filter(
+      (r) => !r.facilitatorUid && !r.assignedPersonnelUid
+    ).length;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const overdueRequests = filteredRequests.filter(
+      (r) =>
+        r.requestStatusCategorySnapshot !== 'Completed' &&
+        r.requestStatusCategorySnapshot !== 'Closed' &&
+        Boolean(r.expectedCompletionDate) &&
+        r.expectedCompletionDate < todayIso
+    ).length;
     const overdueTaskList = tasks.filter(
       (t) =>
         t.taskStatus !== 'Completed' &&
@@ -173,6 +188,9 @@ export const DashboardPage: React.FC = () => {
       completed,
       cancelled,
       readyForRelease,
+      pendingApproval,
+      unassignedRequests,
+      overdueRequests,
       overdueTasks: overdueTaskList.length,
       overdueTaskList,
       totalDocuments: documents.length,
@@ -227,7 +245,7 @@ export const DashboardPage: React.FC = () => {
     return Array.from(map.entries()).map(([status, count]) => ({ status, count }));
   }, [tasks]);
 
-  if (loading) return <LoadingScreen message="Loading institutional dashboard..." />;
+  if (loading) return <SkeletonLoader variant="dashboard" />;
 
   const statCards = [
     {
@@ -270,6 +288,24 @@ export const DashboardPage: React.FC = () => {
       label: 'Cancelled',
       value: metrics.cancelled,
       icon: <CancelOutlinedIcon />,
+      color: '#DC2626',
+    },
+    {
+      label: 'Pending Approval',
+      value: metrics.pendingApproval,
+      icon: <HourglassEmptyOutlinedIcon />,
+      color: '#EC4899',
+    },
+    {
+      label: 'Unassigned Requests',
+      value: metrics.unassignedRequests,
+      icon: <WarningAmberOutlinedIcon />,
+      color: '#F59E0B',
+    },
+    {
+      label: 'Overdue Requests',
+      value: metrics.overdueRequests,
+      icon: <WarningAmberOutlinedIcon />,
       color: '#DC2626',
     },
     {

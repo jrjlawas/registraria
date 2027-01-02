@@ -12,6 +12,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { fetchCollectionPage, type PageCursor, type PaginatedResult } from '@/services/firebase/pagination';
 import { requireDb } from '@/services/firebase/config';
 import { COLLECTIONS } from '@/config/constants';
 import type {
@@ -95,6 +96,18 @@ export async function fetchDocuments(maxResults = 500): Promise<RepositoryDocume
   const db = requireDb();
   const snap = await getDocs(query(collection(db, COLLECTIONS.documents), orderBy('createdAt', 'desc'), limit(maxResults)));
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RepositoryDocument, 'id'>) }));
+}
+
+export async function fetchDocumentsPage(
+  pageSize = 250,
+  cursor: PageCursor = null
+): Promise<PaginatedResult<RepositoryDocument>> {
+  return fetchCollectionPage<RepositoryDocument>(
+    COLLECTIONS.documents,
+    [orderBy('createdAt', 'desc')],
+    pageSize,
+    cursor
+  );
 }
 
 export async function fetchDocumentsByStudent(studentDocId: string): Promise<RepositoryDocument[]> {

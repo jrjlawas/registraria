@@ -36,6 +36,7 @@ import SyncAltOutlinedIcon from '@mui/icons-material/SyncAltOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import BlockOutlinedIcon from '@mui/icons-material/BlockOutlined';
 import AddIcon from '@mui/icons-material/Add';
+import ChatOutlinedIcon from '@mui/icons-material/ChatOutlined';
 import { useSnackbar } from 'notistack';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/contexts/PermissionContext';
@@ -52,6 +53,11 @@ import {
   updateRequestRequirementStatus,
 } from '@/services/documentRequests/documentRequestService';
 import { fetchRequestStatuses } from '@/services/documentTypes/documentTypeService';
+import {
+  fetchRequestAssignments,
+  fetchWorkflowForRequest,
+  reassignFacilitator,
+} from '@/services/workflows/workflowExecutionService';
 import { createTask, fetchTasksByRequest } from '@/services/tasks/taskService';
 import { fetchUsers } from '@/services/users/userService';
 import { fetchDepartments } from '@/services/settings/settingsService';
@@ -60,16 +66,21 @@ import type {
   Department,
   DocumentRequest,
   NoteType,
+  RequestAssignmentLog,
   RequestNote,
   RequestRequirement,
   RequestStatus,
   RequestStatusHistory,
   RequestTask,
+  RequestWorkflowActionLog,
+  RequestWorkflowInstance,
+  RequestWorkflowStep,
   RequirementStatus,
   TaskPriority,
   UserProfile,
 } from '@/types';
-import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { WorkflowRoadmap } from '@/components/workflows/WorkflowRoadmap';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { PageHeader } from '@/components/common/PageHeader';
 import {
   getPriorityColor,
@@ -97,7 +108,17 @@ export const DocumentRequestDetailPage: React.FC = () => {
   const [statuses, setStatuses] = useState<RequestStatus[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [wfInstance, setWfInstance] = useState<RequestWorkflowInstance | null>(null);
+  const [wfSteps, setWfSteps] = useState<RequestWorkflowStep[]>([]);
+  const [wfActionLogs, setWfActionLogs] = useState<RequestWorkflowActionLog[]>([]);
+  const [assignmentLogs, setAssignmentLogs] = useState<RequestAssignmentLog[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Facilitator Dialog
+  const [facilitatorDialog, setFacilitatorDialog] = useState(false);
+  const [nextFacilitatorUid, setNextFacilitatorUid] = useState('');
+  const [facilitatorReason, setFacilitatorReason] = useState('');
+  const [savingFacilitator, setSavingFacilitator] = useState(false);
 
   // Status Transition Dialog
   const [statusDialog, setStatusDialog] = useState(false);
@@ -134,16 +155,17 @@ export const DocumentRequestDetailPage: React.FC = () => {
   const [revokeConfirm, setRevokeConfirm] = useState(false);
 
   const canEdit = can('documentRequests', 'edit');
-  const canAssign = can('documentRequests', 'assign');
+  const canAssign = can('documentRequests', 'assign') || can('documentRequests', 'reassign');
   const canPrint = can('documentRequests', 'print');
   const canVerifyReq = can('requirements', 'verify');
   const canCreateTask = can('tasks', 'create');
+  const canChat = can('communication', 'view');
 
   const loadData = useCallback(async () => {
     if (!id) return;
     setLoading(true);
     try {
-      const [req, reqs, hist, tsks, nts, sts, usrs, depts] = await Promise.all([
+      const [req, reqs, hist, tsks, nts, sts, usrs, depts, wfData, assignHist] = await Promise.all([
         fetchDocumentRequestById(id),
         fetchRequestRequirements(id),
         fetchRequestStatusHistory(id),
@@ -152,6 +174,8 @@ export const DocumentRequestDetailPage: React.FC = () => {
         fetchRequestStatuses(true),
         fetchUsers().catch(() => [] as UserProfile[]),
         fetchDepartments(true).catch(() => [] as Department[]),
+        fetchWorkflowForRequest(id).catch(() => ({ instance: null, steps: [], actionLogs: [] })),
+        fetchRequestAssignments(id).catch(() => [] as RequestAssignmentLog[]),
       ]);
       setRequest(req);
       setRequirements(reqs);
@@ -161,6 +185,10 @@ export const DocumentRequestDetailPage: React.FC = () => {
       setStatuses(sts);
       setUsers(usrs.filter((u) => u.status === 'Active'));
       setDepartments(depts);
+      setWfInstance(wfData.instance);
+      setWfSteps(wfData.steps);
+      setWfActionLogs(wfData.actionLogs);
+      setAssignmentLogs(assignHist);
     } catch (err) {
       enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
     } finally {
@@ -326,7 +354,7 @@ export const DocumentRequestDetailPage: React.FC = () => {
     }
   };
 
-  if (loading) return <LoadingScreen message="Loading document request..." />;
+  if (loading) return <SkeletonLoader variant="detail" />;
   if (!request) {
     return (
       <Box sx={{ py: 6, textAlign: 'center' }}>
@@ -379,6 +407,17 @@ export const DocumentRequestDetailPage: React.FC = () => {
                 </Button>
               </>
             )}
+            {canChat && (
+              <Button
+                variant="outlined"
+                startIcon={<ChatOutlinedIcon />}
+                onClick={() =>
+                  navigate(`/messages?requestId=${request.id}&ref=${encodeURIComponent(request.requestReferenceNumber)}`)
+                }
+              >
+                Request Chat
+              </Button>
+            )}
             {canEdit && (
               <Button
                 variant="contained"
@@ -414,6 +453,8 @@ export const DocumentRequestDetailPage: React.FC = () => {
               <Tab label={`Tasks (${tasks.length})`} />
               <Tab label={`Notes (${notes.length})`} />
               <Tab label={`Status History (${history.length})`} />
+              <Tab label="Workflow Roadmap" />
+              <Tab label={`Facilitator History (${assignmentLogs.length})`} />
             </Tabs>
           </Card>
 
@@ -506,21 +547,22 @@ export const DocumentRequestDetailPage: React.FC = () => {
                   </Grid>
                   <Grid item xs={12} sm={4}>
                     <Typography variant="caption" color="text.secondary">
-                      Assigned Personnel
+                      Registrar Facilitator
                     </Typography>
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography variant="body2" fontWeight={500}>
-                        {request.assignedPersonnelName || 'Unassigned'}
+                      <Typography variant="body2" fontWeight={600}>
+                        {request.facilitatorName || request.assignedPersonnelName || 'Unassigned'}
                       </Typography>
                       {canAssign && (
                         <Button
                           size="small"
                           onClick={() => {
-                            setAssigneeUid(request.assignedPersonnelUid ?? '');
-                            setAssignDialog(true);
+                            setNextFacilitatorUid(request.facilitatorUid ?? request.assignedPersonnelUid ?? '');
+                            setFacilitatorReason('');
+                            setFacilitatorDialog(true);
                           }}
                         >
-                          Assign
+                          {request.facilitatorUid ? 'Reassign' : 'Assign'}
                         </Button>
                       )}
                     </Stack>
@@ -798,6 +840,56 @@ export const DocumentRequestDetailPage: React.FC = () => {
               </TableContainer>
             </Card>
           )}
+
+          {tab === 5 && (
+            <Card>
+              <CardContent sx={{ p: 3 }}>
+                <WorkflowRoadmap
+                  instance={wfInstance}
+                  steps={wfSteps}
+                  actionLogs={wfActionLogs}
+                  onRefresh={loadData}
+                />
+              </CardContent>
+            </Card>
+          )}
+
+          {tab === 6 && (
+            <Card>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Date & Time</TableCell>
+                      <TableCell>Previous Facilitator</TableCell>
+                      <TableCell>New Facilitator</TableCell>
+                      <TableCell>Assigned By</TableCell>
+                      <TableCell>Reason</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {assignmentLogs.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} align="center" sx={{ py: 3 }}>
+                          <Typography variant="body2" color="text.secondary">No facilitator assignments recorded yet.</Typography>
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      assignmentLogs.map((a) => (
+                        <TableRow key={a.id} hover>
+                          <TableCell>{formatDateTime(a.assignedAt)}</TableCell>
+                          <TableCell>{a.previousFacilitatorName}</TableCell>
+                          <TableCell sx={{ fontWeight: 600 }}>{a.newFacilitatorName}</TableCell>
+                          <TableCell>{a.assignedByName}</TableCell>
+                          <TableCell>{a.reason || '—'}</TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Card>
+          )}
         </Grid>
 
         <Grid item xs={12} lg={4}>
@@ -807,6 +899,17 @@ export const DocumentRequestDetailPage: React.FC = () => {
               referenceNumber={request.requestReferenceNumber}
               isActive={request.trackingActive}
             />
+            {canChat && (
+              <Button
+                variant="outlined"
+                startIcon={<ChatOutlinedIcon />}
+                onClick={() =>
+                  navigate(`/messages?requestId=${request.id}&ref=${encodeURIComponent(request.requestReferenceNumber)}`)
+                }
+              >
+                Request Chat
+              </Button>
+            )}
             {canEdit && (
               <Card>
                 <CardContent>
@@ -993,6 +1096,62 @@ export const DocumentRequestDetailPage: React.FC = () => {
           </Button>
           <Button variant="contained" onClick={handleAssignPersonnel}>
             Save
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Reassign Facilitator Dialog */}
+      <Dialog open={facilitatorDialog} onClose={() => setFacilitatorDialog(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Assign / Reassign Facilitator</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ mt: 0.5 }}>
+            <FormControl fullWidth required>
+              <InputLabel>Registrar Facilitator</InputLabel>
+              <Select
+                label="Registrar Facilitator"
+                value={nextFacilitatorUid}
+                onChange={(e) => setNextFacilitatorUid(e.target.value)}
+              >
+                {users.map((u) => (
+                  <MenuItem key={u.uid} value={u.uid}>
+                    {u.displayName} ({u.primaryDepartmentName || u.departmentName || u.role})
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <TextField
+              fullWidth
+              multiline
+              rows={2}
+              label="Reason for Assignment / Reassignment"
+              value={facilitatorReason}
+              onChange={(e) => setFacilitatorReason(e.target.value)}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setFacilitatorDialog(false)} color="inherit">Cancel</Button>
+          <Button
+            variant="contained"
+            disabled={!nextFacilitatorUid || savingFacilitator}
+            onClick={async () => {
+              if (!userProfile || !request) return;
+              const targetUser = users.find((u) => u.uid === nextFacilitatorUid);
+              if (!targetUser) return;
+              setSavingFacilitator(true);
+              try {
+                await reassignFacilitator(request, targetUser, facilitatorReason, userProfile);
+                enqueueSnackbar(`Facilitator assigned to ${targetUser.displayName}.`, { variant: 'success' });
+                setFacilitatorDialog(false);
+                await loadData();
+              } catch (err) {
+                enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
+              } finally {
+                setSavingFacilitator(false);
+              }
+            }}
+          >
+            {savingFacilitator ? 'Saving...' : 'Save Facilitator'}
           </Button>
         </DialogActions>
       </Dialog>

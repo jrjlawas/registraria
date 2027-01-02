@@ -25,7 +25,7 @@ import {
   fetchRequestRequirements,
 } from '@/services/documentRequests/documentRequestService';
 import type { DocumentRequest, RequestRequirement } from '@/types';
-import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { SchoolBrandLogo } from '@/components/common/SchoolBrandLogo';
 import { formatDate } from '@/utils';
 
@@ -47,7 +47,7 @@ export const PrintableChecklistPage: React.FC = () => {
       .finally(() => setLoading(false));
   }, [id]);
 
-  if (loading) return <LoadingScreen message="Preparing requirements checklist..." />;
+  if (loading) return <SkeletonLoader variant="form" />;
   if (!request) {
     return (
       <Box sx={{ p: 4, textAlign: 'center' }}>

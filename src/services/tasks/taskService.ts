@@ -11,6 +11,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { fetchCollectionPage, type PageCursor, type PaginatedResult } from '@/services/firebase/pagination';
 import { requireDb } from '@/services/firebase/config';
 import { COLLECTIONS } from '@/config/constants';
 import type { RequestTask, TaskPriority, TaskStatus, UserProfile } from '@/types';
@@ -35,6 +36,18 @@ export async function fetchTasks(maxResults = 500): Promise<RequestTask[]> {
   const db = requireDb();
   const snap = await getDocs(query(collection(db, COLLECTIONS.requestTasks), orderBy('createdAt', 'desc'), limit(maxResults)));
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RequestTask, 'id'>) }));
+}
+
+export async function fetchTasksPage(
+  pageSize = 250,
+  cursor: PageCursor = null
+): Promise<PaginatedResult<RequestTask>> {
+  return fetchCollectionPage<RequestTask>(
+    COLLECTIONS.requestTasks,
+    [orderBy('createdAt', 'desc')],
+    pageSize,
+    cursor
+  );
 }
 
 export async function fetchTasksByRequest(requestId: string): Promise<RequestTask[]> {

@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -17,7 +18,9 @@ import {
   IconButton,
   InputAdornment,
   InputLabel,
+  ListItemText,
   MenuItem,
+  OutlinedInput,
   Paper,
   Select,
   Stack,
@@ -51,6 +54,7 @@ import {
   updateUserProfile,
 } from '@/services/users/userService';
 import { fetchDepartments } from '@/services/settings/settingsService';
+import { fetchRoles } from '@/services/roles/roleService';
 import {
   ACCOUNT_STATUSES,
   buildDefaultStaffPermissions,
@@ -63,6 +67,7 @@ import type {
   Department,
   PermissionAction,
   PermissionModule,
+  RoleDefinition,
   UserInvite,
   UserPermissions,
   UserProfile,
@@ -71,6 +76,8 @@ import type {
 import { PageHeader } from '@/components/common/PageHeader';
 import { getAccountStatusColor, StatusChip } from '@/components/common/StatusChip';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { formatDateTime, getInitials, getReadableErrorMessage } from '@/utils';
 
 interface FormState {
@@ -78,10 +85,17 @@ interface FormState {
   targetId?: string;
   originalUser?: UserProfile;
   email: string;
+  username: string;
+  initialPassword: string;
   firstName: string;
   lastName: string;
+  contactNumber: string;
+  employeeId: string;
   role: UserRole;
+  roleIds: string[];
   departmentId: string;
+  departmentIds: string[];
+  primaryDepartmentId: string;
   status: AccountStatus;
   permissions: UserPermissions;
 }
@@ -89,10 +103,17 @@ interface FormState {
 const emptyForm = (): FormState => ({
   mode: 'create-invite',
   email: '',
+  username: '',
+  initialPassword: '',
   firstName: '',
   lastName: '',
+  contactNumber: '',
+  employeeId: '',
   role: 'User',
+  roleIds: [],
   departmentId: '',
+  departmentIds: [],
+  primaryDepartmentId: '',
   status: 'Active',
   permissions: buildDefaultStaffPermissions(),
 });
@@ -106,8 +127,10 @@ export const UsersPage: React.FC = () => {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [invites, setInvites] = useState<UserInvite[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [roles, setRoles] = useState<RoleDefinition[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 200);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
@@ -121,10 +144,16 @@ export const UsersPage: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [u, inv, dept] = await Promise.all([fetchUsers(), fetchUserInvites(), fetchDepartments(false)]);
+      const [u, inv, dept, roleList] = await Promise.all([
+        fetchUsers(),
+        fetchUserInvites(),
+        fetchDepartments(false),
+        fetchRoles(true),
+      ]);
       setUsers(u);
       setInvites(inv);
       setDepartments(dept);
+      setRoles(roleList);
     } catch (err) {
       enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
     } finally {
@@ -135,17 +164,17 @@ export const UsersPage: React.FC = () => {
   useEffect(() => { loadData(); }, [loadData]);
 
   const filteredUsers = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     if (!q) return users;
     return users.filter((u) => u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
-  }, [users, search]);
+  }, [users, debouncedSearch]);
 
   const filteredInvites = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     const unclaimed = invites.filter((i) => !i.claimed);
     if (!q) return unclaimed;
     return unclaimed.filter((i) => `${i.firstName} ${i.lastName}`.toLowerCase().includes(q) || i.email.toLowerCase().includes(q));
-  }, [invites, search]);
+  }, [invites, debouncedSearch]);
 
   const togglePermission = (module: PermissionModule, action: PermissionAction) => {
     setForm((prev) => {
@@ -174,24 +203,107 @@ export const UsersPage: React.FC = () => {
       enqueueSnackbar('First name and last name are required.', { variant: 'warning' });
       return;
     }
-    if (form.mode === 'create-invite' && !form.email.trim().includes('@')) {
-      enqueueSnackbar('Please enter a valid Google email address.', { variant: 'warning' });
-      return;
+    if (form.mode === 'create-invite') {
+      if (!form.username.trim() && !form.email.trim().includes('@')) {
+        enqueueSnackbar('Provide a Username (non-email allowed) or a valid Email Address.', { variant: 'warning' });
+        return;
+      }
+      if (form.email.trim() && !form.email.trim().includes('@')) {
+        enqueueSnackbar('Please enter a valid email address or leave Email blank when using Username only.', { variant: 'warning' });
+        return;
+      }
+      if (form.initialPassword && form.initialPassword.length < 6) {
+        enqueueSnackbar('Initial password must be at least 6 characters.', { variant: 'warning' });
+        return;
+      }
     }
-    const dept = departments.find((d) => d.id === form.departmentId);
-    const departmentName = dept?.departmentName ?? '';
+    const primaryId = form.primaryDepartmentId || form.departmentIds[0] || form.departmentId || '';
+    const deptIds = form.departmentIds.length > 0 ? form.departmentIds : primaryId ? [primaryId] : [];
+    const deptMap = new Map(departments.map((d) => [d.id, d.departmentName]));
+    const deptNames = deptIds.map((id) => deptMap.get(id) ?? '').filter(Boolean);
+    const primaryDeptName = deptMap.get(primaryId) ?? '';
+    const roleMap = new Map(roles.map((r) => [r.id, r.roleName]));
+    const roleNames = form.roleIds.map((id) => roleMap.get(id) ?? '').filter(Boolean);
     const finalPermissions = form.role === 'Admin' ? buildFullAdminPermissions() : form.permissions;
 
     setSaving(true);
     try {
       if (form.mode === 'create-invite') {
-        await provisionUserInvite({ email: form.email, firstName: form.firstName, lastName: form.lastName, role: form.role, departmentId: form.departmentId, departmentName, status: form.status, permissions: finalPermissions }, userProfile);
-        enqueueSnackbar('Account provisioned. The user can now sign in with Google.', { variant: 'success' });
+        await provisionUserInvite(
+          {
+            email: form.email,
+            username: form.username,
+            initialPassword: form.initialPassword || undefined,
+            firstName: form.firstName,
+            lastName: form.lastName,
+            contactNumber: form.contactNumber.trim(),
+            employeeId: form.employeeId.trim(),
+            role: form.role,
+            roleIds: form.roleIds,
+            roleNames,
+            departmentId: primaryId,
+            departmentName: primaryDeptName,
+            departmentIds: deptIds,
+            departmentNames: deptNames,
+            primaryDepartmentId: primaryId,
+            primaryDepartmentName: primaryDeptName,
+            status: form.status,
+            permissions: finalPermissions,
+          },
+          userProfile
+        );
+        enqueueSnackbar(
+          form.initialPassword
+            ? 'Account provisioned and password created. The user can now sign in.'
+            : 'Account provisioned. The user can now sign in.',
+          { variant: 'success' }
+        );
       } else if (form.mode === 'edit-invite' && form.targetId) {
-        await updateUserInvite(form.targetId, { firstName: form.firstName, lastName: form.lastName, role: form.role, departmentId: form.departmentId, departmentName, status: form.status, permissions: finalPermissions }, userProfile);
+        await updateUserInvite(
+          form.targetId,
+          {
+            firstName: form.firstName,
+            lastName: form.lastName,
+            contactNumber: form.contactNumber.trim(),
+            employeeId: form.employeeId.trim(),
+            role: form.role,
+            roleIds: form.roleIds,
+            roleNames,
+            departmentId: primaryId,
+            departmentName: primaryDeptName,
+            departmentIds: deptIds,
+            departmentNames: deptNames,
+            primaryDepartmentId: primaryId,
+            primaryDepartmentName: primaryDeptName,
+            status: form.status,
+            permissions: finalPermissions,
+          },
+          userProfile
+        );
         enqueueSnackbar('Provisioned invite updated.', { variant: 'success' });
       } else if (form.mode === 'edit-user' && form.targetId && form.originalUser) {
-        await updateUserProfile(form.targetId, { firstName: form.firstName, lastName: form.lastName, role: form.role, departmentId: form.departmentId, departmentName, status: form.status, permissions: finalPermissions }, form.originalUser, userProfile);
+        await updateUserProfile(
+          form.targetId,
+          {
+            firstName: form.firstName,
+            lastName: form.lastName,
+            contactNumber: form.contactNumber.trim(),
+            employeeId: form.employeeId.trim(),
+            role: form.role,
+            roleIds: form.roleIds,
+            roleNames,
+            departmentId: primaryId,
+            departmentName: primaryDeptName,
+            departmentIds: deptIds,
+            departmentNames: deptNames,
+            primaryDepartmentId: primaryId,
+            primaryDepartmentName: primaryDeptName,
+            status: form.status,
+            permissions: finalPermissions,
+          },
+          form.originalUser,
+          userProfile
+        );
         enqueueSnackbar('User account updated.', { variant: 'success' });
       }
       setDialogOpen(false);
@@ -216,7 +328,7 @@ export const UsersPage: React.FC = () => {
   };
 
   const isEditingSelf = form.mode === 'edit-user' && form.targetId === userProfile?.uid;
-  const allActions: PermissionAction[] = ['view', 'create', 'edit', 'delete', 'print', 'export', 'import', 'assign', 'approve', 'verify', 'release', 'configure'];
+  const allActions: PermissionAction[] = ['view', 'create', 'edit', 'delete', 'print', 'export', 'import', 'assign', 'reassign', 'approve', 'reject', 'returnForCorrection', 'verify', 'process', 'release', 'configure'];
 
   const userColumns: GridColDef<UserProfile>[] = [
     {
@@ -229,13 +341,39 @@ export const UsersPage: React.FC = () => {
           <Avatar src={row.photoURL || undefined} sx={{ width: 28, height: 28, bgcolor: 'primary.main', fontSize: 11, fontWeight: 700 }}>
             {getInitials(row.displayName || row.email)}
           </Avatar>
-          <Typography variant="body2" fontWeight={500} noWrap>{row.displayName}</Typography>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="body2" fontWeight={500} noWrap>{row.displayName}</Typography>
+            {row.employeeId && <Typography variant="caption" color="text.secondary" noWrap display="block">{row.employeeId}</Typography>}
+          </Box>
         </Stack>
       ),
     },
-    { field: 'email', headerName: 'Google Email', flex: 1.4, minWidth: 210 },
-    { field: 'role', headerName: 'Role', width: 110, renderCell: ({ value }) => <StatusChip label={String(value)} hexColor={value === 'Admin' ? '#7C3AED' : '#0284C7'} /> },
-    { field: 'departmentName', headerName: 'Department', flex: 1, minWidth: 140, valueFormatter: (v) => v || '—' },
+    { field: 'email', headerName: 'Google Email', flex: 1.3, minWidth: 200 },
+    {
+      field: 'role',
+      headerName: 'Roles',
+      flex: 1,
+      minWidth: 160,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={0.5} flexWrap="wrap" alignItems="center" sx={{ py: 0.5 }}>
+          <StatusChip label={row.role} hexColor={row.role === 'Admin' ? '#7C3AED' : '#0284C7'} />
+          {(row.roleNames ?? []).slice(0, 2).map((rn) => (
+            <Chip key={rn} size="small" label={rn} variant="outlined" sx={{ height: 20, fontSize: 11 }} />
+          ))}
+          {(row.roleNames?.length ?? 0) > 2 && <Typography variant="caption">+{(row.roleNames?.length ?? 0) - 2}</Typography>}
+        </Stack>
+      ),
+    },
+    {
+      field: 'departmentName',
+      headerName: 'Departments',
+      flex: 1.1,
+      minWidth: 160,
+      renderCell: ({ row }) => {
+        const names = row.departmentNames?.length ? row.departmentNames : row.departmentName ? [row.departmentName] : [];
+        return <Typography variant="body2" noWrap>{names.length ? names.join(', ') : '—'}</Typography>;
+      },
+    },
     { field: 'status', headerName: 'Status', width: 150, renderCell: ({ value }) => <StatusChip label={String(value)} hexColor={getAccountStatusColor(String(value))} /> },
     { field: 'lastLoginAt', headerName: 'Last Login', width: 170, valueFormatter: (v) => formatDateTime(v) },
     {
@@ -247,7 +385,29 @@ export const UsersPage: React.FC = () => {
       renderCell: ({ row }) => (
         <Stack direction="row" spacing={0.5}>
           <Tooltip title="View details"><IconButton size="small" onClick={() => setViewUser(row)}><VisibilityOutlinedIcon fontSize="small" /></IconButton></Tooltip>
-          {canEdit && <Tooltip title="Edit access"><IconButton size="small" onClick={() => { setForm({ mode: 'edit-user', targetId: row.uid, originalUser: row, email: row.email, firstName: row.firstName, lastName: row.lastName, role: row.role, departmentId: row.departmentId, status: row.status, permissions: JSON.parse(JSON.stringify(row.permissions || {})) }); setDialogOpen(true); }}><EditOutlinedIcon fontSize="small" /></IconButton></Tooltip>}
+          {canEdit && <Tooltip title="Edit access"><IconButton size="small" onClick={() => {
+            const deptIds = row.departmentIds?.length ? row.departmentIds : row.departmentId ? [row.departmentId] : [];
+            setForm({
+              mode: 'edit-user',
+              targetId: row.uid,
+              originalUser: row,
+              email: row.email,
+              username: row.username ?? '',
+              initialPassword: '',
+              firstName: row.firstName,
+              lastName: row.lastName,
+              contactNumber: row.contactNumber ?? '',
+              employeeId: row.employeeId ?? '',
+              role: row.role,
+              roleIds: row.roleIds ?? [],
+              departmentId: row.departmentId,
+              departmentIds: deptIds,
+              primaryDepartmentId: row.primaryDepartmentId || row.departmentId || deptIds[0] || '',
+              status: row.status,
+              permissions: JSON.parse(JSON.stringify(row.permissions || {})),
+            });
+            setDialogOpen(true);
+          }}><EditOutlinedIcon fontSize="small" /></IconButton></Tooltip>}
         </Stack>
       ),
     },
@@ -268,12 +428,35 @@ export const UsersPage: React.FC = () => {
       filterable: false,
       renderCell: ({ row }) => (
         <Stack direction="row" spacing={0.5}>
-          {canEdit && <Tooltip title="Edit invite"><IconButton size="small" onClick={() => { setForm({ mode: 'edit-invite', targetId: row.id, email: row.email, firstName: row.firstName, lastName: row.lastName, role: row.role, departmentId: row.departmentId, status: row.status, permissions: JSON.parse(JSON.stringify(row.permissions || {})) }); setDialogOpen(true); }}><EditOutlinedIcon fontSize="small" /></IconButton></Tooltip>}
+          {canEdit && <Tooltip title="Edit invite"><IconButton size="small" onClick={() => {
+            const deptIds = row.departmentIds?.length ? row.departmentIds : row.departmentId ? [row.departmentId] : [];
+            setForm({
+              mode: 'edit-invite',
+              targetId: row.id,
+              email: row.email,
+              username: row.username ?? '',
+              initialPassword: '',
+              firstName: row.firstName,
+              lastName: row.lastName,
+              contactNumber: row.contactNumber ?? '',
+              employeeId: row.employeeId ?? '',
+              role: row.role,
+              roleIds: row.roleIds ?? [],
+              departmentId: row.departmentId,
+              departmentIds: deptIds,
+              primaryDepartmentId: row.primaryDepartmentId || row.departmentId || deptIds[0] || '',
+              status: row.status,
+              permissions: JSON.parse(JSON.stringify(row.permissions || {})),
+            });
+            setDialogOpen(true);
+          }}><EditOutlinedIcon fontSize="small" /></IconButton></Tooltip>}
           {canDelete && <Tooltip title="Delete invite"><IconButton size="small" color="error" onClick={() => setDeleteTarget(row)}><DeleteOutlineIcon fontSize="small" /></IconButton></Tooltip>}
         </Stack>
       ),
     },
   ];
+
+  if (loading) return <SkeletonLoader variant="table" />;
 
   return (
     <Box>
@@ -304,32 +487,126 @@ export const UsersPage: React.FC = () => {
         <DialogContent dividers>
           {isEditingSelf && <Alert severity="info" sx={{ mb: 2 }}>You are viewing your own account. Role, account status, and permissions cannot be self-modified.</Alert>}
           <Grid container spacing={2} sx={{ mb: 3 }}>
-            <Grid item xs={12} md={4}><TextField fullWidth required label="Google Email Address" type="email" value={form.email} disabled={form.mode !== 'create-invite'} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Grid>
+            <Grid item xs={12} md={4}>
+              <TextField
+                fullWidth
+                label="Username (Optional, non-email)"
+                placeholder="e.g. jdoe"
+                value={form.username}
+                disabled={form.mode !== 'create-invite'}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
+                helperText="For Username/Password login without an email."
+              />
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <TextField
+                fullWidth
+                label="Email Address (Optional if Username set)"
+                type="email"
+                value={form.email}
+                disabled={form.mode !== 'create-invite'}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                helperText="Required for Gmail or Email Magic Link login."
+              />
+            </Grid>
+            {form.mode === 'create-invite' && (
+              <Grid item xs={12} md={4}>
+                <TextField
+                  fullWidth
+                  type="password"
+                  label="Initial Password (Optional)"
+                  placeholder="Min 6 characters"
+                  value={form.initialPassword}
+                  onChange={(e) => setForm({ ...form, initialPassword: e.target.value })}
+                  helperText="Creates Username/Password credentials immediately."
+                />
+              </Grid>
+            )}
             <Grid item xs={12} sm={6} md={4}><TextField fullWidth required label="First Name" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} /></Grid>
             <Grid item xs={12} sm={6} md={4}><TextField fullWidth required label="Last Name" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} /></Grid>
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={6} md={3}><TextField fullWidth label="Employee ID" value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })} /></Grid>
+            <Grid item xs={12} sm={6} md={3}><TextField fullWidth label="Contact Number" value={form.contactNumber} onChange={(e) => setForm({ ...form, contactNumber: e.target.value })} /></Grid>
+            <Grid item xs={12} sm={6} md={3}>
               <FormControl fullWidth disabled={isEditingSelf}>
-                <InputLabel>Role</InputLabel>
-                <Select label="Role" value={form.role} onChange={(e) => { const r = e.target.value as UserRole; setForm({ ...form, role: r, permissions: r === 'Admin' ? buildFullAdminPermissions() : form.permissions }); }}>
-                  <MenuItem value="Admin">Admin</MenuItem>
-                  <MenuItem value="User">User</MenuItem>
+                <InputLabel>System Access Tier</InputLabel>
+                <Select label="System Access Tier" value={form.role} onChange={(e) => { const r = e.target.value as UserRole; setForm({ ...form, role: r, permissions: r === 'Admin' ? buildFullAdminPermissions() : form.permissions }); }}>
+                  <MenuItem value="Admin">Admin (Full Access)</MenuItem>
+                  <MenuItem value="User">User (Role &amp; Permission Based)</MenuItem>
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={12} sm={4}>
-              <FormControl fullWidth>
-                <InputLabel>Department</InputLabel>
-                <Select label="Department" value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
-                  <MenuItem value="">Unassigned</MenuItem>
-                  {departments.map((d) => <MenuItem key={d.id} value={d.id}>{d.departmentName}</MenuItem>)}
-                </Select>
-              </FormControl>
-            </Grid>
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={6} md={3}>
               <FormControl fullWidth disabled={isEditingSelf}>
                 <InputLabel>Account Status</InputLabel>
                 <Select label="Account Status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as AccountStatus })}>
                   {ACCOUNT_STATUSES.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <FormControl fullWidth disabled={isEditingSelf}>
+                <InputLabel>Assigned RBAC Roles</InputLabel>
+                <Select
+                  multiple
+                  value={form.roleIds}
+                  onChange={(e) => setForm({ ...form, roleIds: e.target.value as string[] })}
+                  input={<OutlinedInput label="Assigned RBAC Roles" />}
+                  renderValue={(selected) =>
+                    selected
+                      .map((id) => roles.find((r) => r.id === id)?.roleName || id)
+                      .join(', ')
+                  }
+                >
+                  {roles.map((r) => (
+                    <MenuItem key={r.id} value={r.id}>
+                      <Checkbox size="small" checked={form.roleIds.includes(r.id)} />
+                      <ListItemText primary={r.roleName} secondary={r.description} />
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <FormControl fullWidth disabled={isEditingSelf}>
+                <InputLabel>Assigned Departments</InputLabel>
+                <Select
+                  multiple
+                  value={form.departmentIds}
+                  onChange={(e) => {
+                    const nextDepts = e.target.value as string[];
+                    const nextPrimary = nextDepts.includes(form.primaryDepartmentId)
+                      ? form.primaryDepartmentId
+                      : nextDepts[0] || '';
+                    setForm({ ...form, departmentIds: nextDepts, primaryDepartmentId: nextPrimary, departmentId: nextPrimary });
+                  }}
+                  input={<OutlinedInput label="Assigned Departments" />}
+                  renderValue={(selected) =>
+                    selected
+                      .map((id) => departments.find((d) => d.id === id)?.departmentName || id)
+                      .join(', ')
+                  }
+                >
+                  {departments.map((d) => (
+                    <MenuItem key={d.id} value={d.id}>
+                      <Checkbox size="small" checked={form.departmentIds.includes(d.id)} />
+                      <ListItemText primary={d.departmentName} secondary={d.departmentCode} />
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <FormControl fullWidth disabled={isEditingSelf || form.departmentIds.length === 0}>
+                <InputLabel>Primary Department</InputLabel>
+                <Select
+                  label="Primary Department"
+                  value={form.primaryDepartmentId}
+                  onChange={(e) => setForm({ ...form, primaryDepartmentId: e.target.value, departmentId: e.target.value })}
+                >
+                  {form.departmentIds.map((id) => {
+                    const dept = departments.find((d) => d.id === id);
+                    return <MenuItem key={id} value={id}>{dept?.departmentName || id}</MenuItem>;
+                  })}
                 </Select>
               </FormControl>
             </Grid>
@@ -397,10 +674,17 @@ export const UsersPage: React.FC = () => {
               <Box><Typography variant="caption" color="text.secondary">Google Email</Typography><Typography variant="body2">{viewUser.email}</Typography></Box>
               <Box><Typography variant="caption" color="text.secondary">Firebase UID</Typography><Typography variant="body2" fontFamily="monospace" fontSize={12}>{viewUser.uid}</Typography></Box>
               <Stack direction="row" spacing={3}>
-                <Box><Typography variant="caption" color="text.secondary" display="block">Role</Typography><StatusChip label={viewUser.role} hexColor={viewUser.role === 'Admin' ? '#7C3AED' : '#0284C7'} /></Box>
+                <Box><Typography variant="caption" color="text.secondary" display="block">Access Tier</Typography><StatusChip label={viewUser.role} hexColor={viewUser.role === 'Admin' ? '#7C3AED' : '#0284C7'} /></Box>
                 <Box><Typography variant="caption" color="text.secondary" display="block">Status</Typography><StatusChip label={viewUser.status} hexColor={getAccountStatusColor(viewUser.status)} /></Box>
               </Stack>
-              <Box><Typography variant="caption" color="text.secondary">Department</Typography><Typography variant="body2">{viewUser.departmentName || 'Unassigned'}</Typography></Box>
+              <Box><Typography variant="caption" color="text.secondary">Assigned RBAC Roles</Typography><Typography variant="body2">{viewUser.roleNames?.length ? viewUser.roleNames.join(', ') : 'None (Direct permissions only)'}</Typography></Box>
+              <Box><Typography variant="caption" color="text.secondary">Departments</Typography><Typography variant="body2">{viewUser.departmentNames?.length ? `${viewUser.departmentNames.join(', ')}${viewUser.primaryDepartmentName ? ` (Primary: ${viewUser.primaryDepartmentName})` : ''}` : (viewUser.departmentName || 'Unassigned')}</Typography></Box>
+              {(viewUser.employeeId || viewUser.contactNumber) && (
+                <Stack direction="row" spacing={4}>
+                  <Box><Typography variant="caption" color="text.secondary">Employee ID</Typography><Typography variant="body2">{viewUser.employeeId || '—'}</Typography></Box>
+                  <Box><Typography variant="caption" color="text.secondary">Contact Number</Typography><Typography variant="body2">{viewUser.contactNumber || '—'}</Typography></Box>
+                </Stack>
+              )}
               <Divider />
               <Stack direction="row" spacing={4}>
                 <Box><Typography variant="caption" color="text.secondary">Created At</Typography><Typography variant="body2">{formatDateTime(viewUser.createdAt)}</Typography></Box>

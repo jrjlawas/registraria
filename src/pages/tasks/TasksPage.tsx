@@ -34,9 +34,10 @@ import { usePermissions } from '@/contexts/PermissionContext';
 import {
   createTask,
   deleteTask,
-  fetchTasks,
+  fetchTasksPage,
   updateTask,
 } from '@/services/tasks/taskService';
+import type { PageCursor } from '@/services/firebase/pagination';
 import { fetchDocumentRequests } from '@/services/documentRequests/documentRequestService';
 import { fetchUsers } from '@/services/users/userService';
 import { fetchDepartments } from '@/services/settings/settingsService';
@@ -56,6 +57,9 @@ import {
   StatusChip,
 } from '@/components/common/StatusChip';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
+import { LoadMoreBar } from '@/components/common/LoadMoreBar';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   exportRowsToCsv,
   formatDate,
@@ -76,12 +80,16 @@ export const TasksPage: React.FC = () => {
   const canPrint = can('tasks', 'print');
 
   const [tasks, setTasks] = useState<RequestTask[]>([]);
+  const [cursor, setCursor] = useState<PageCursor>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [requests, setRequests] = useState<DocumentRequest[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 200);
   const [statusFilter, setStatusFilter] = useState('');
   const [personnelFilter, setPersonnelFilter] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
@@ -107,13 +115,15 @@ export const TasksPage: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [tsks, reqs, usrs, depts] = await Promise.all([
-        fetchTasks(),
+      const [page, reqs, usrs, depts] = await Promise.all([
+        fetchTasksPage(250, null),
         fetchDocumentRequests().catch(() => [] as DocumentRequest[]),
         fetchUsers().catch(() => [] as UserProfile[]),
         fetchDepartments(true).catch(() => [] as Department[]),
       ]);
-      setTasks(tsks);
+      setTasks(page.items);
+      setCursor(page.lastDoc);
+      setHasMore(page.hasMore);
       setRequests(reqs);
       setUsers(usrs.filter((u) => u.status === 'Active'));
       setDepartments(depts);
@@ -124,12 +134,27 @@ export const TasksPage: React.FC = () => {
     }
   }, [enqueueSnackbar]);
 
+  const handleLoadMore = async () => {
+    if (!hasMore || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchTasksPage(250, cursor);
+      setTasks((prev) => [...prev, ...page.items]);
+      setCursor(page.lastDoc);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const filteredTasks = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return tasks.filter((t) => {
       if (statusFilter && t.taskStatus !== statusFilter) return false;
       if (personnelFilter && t.assignedPersonnelUid !== personnelFilter) return false;
@@ -152,7 +177,7 @@ export const TasksPage: React.FC = () => {
       }
       return true;
     });
-  }, [tasks, search, statusFilter, personnelFilter, deptFilter, overdueOnly]);
+  }, [tasks, debouncedSearch, statusFilter, personnelFilter, deptFilter, overdueOnly]);
 
   const openCreate = () => {
     setEditing(null);
@@ -378,6 +403,8 @@ export const TasksPage: React.FC = () => {
     },
   ];
 
+  if (loading) return <SkeletonLoader variant="table" />;
+
   return (
     <Box>
       <PageHeader
@@ -495,15 +522,23 @@ export const TasksPage: React.FC = () => {
         </Grid>
       </Card>
 
-      <Card sx={{ height: 580 }}>
-        <DataGrid
-          rows={filteredTasks}
-          columns={columns}
-          loading={loading}
-          pageSizeOptions={[10, 25, 50]}
-          initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-          disableRowSelectionOnClick
-          sx={{ border: 0 }}
+      <Card>
+        <Box sx={{ height: 580 }}>
+          <DataGrid
+            rows={filteredTasks}
+            columns={columns}
+            loading={loading}
+            pageSizeOptions={[25, 50, 100]}
+            initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+            disableRowSelectionOnClick
+            sx={{ border: 0 }}
+          />
+        </Box>
+        <LoadMoreBar
+          loadedCount={tasks.length}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={handleLoadMore}
         />
       </Card>
 

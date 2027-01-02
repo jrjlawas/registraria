@@ -44,6 +44,7 @@ import {
 import type { RequestStatus, RequestStatusCategory } from '@/types';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusChip } from '@/components/common/StatusChip';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { getReadableErrorMessage } from '@/utils';
 
 const CATEGORIES: RequestStatusCategory[] = [
@@ -164,6 +165,8 @@ export const RequestStatusesPage: React.FC = () => {
       setSaving(false);
     }
   };
+
+  if (loading) return <SkeletonLoader variant="table" />;
 
   return (
     <Box>

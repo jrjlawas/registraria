@@ -58,6 +58,7 @@ import {
   getAvailabilityColor,
   StatusChip,
 } from '@/components/common/StatusChip';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { formatDate, getReadableErrorMessage } from '@/utils';
 
 const MOVEMENT_TYPES: MovementType[] = [
@@ -215,6 +216,8 @@ export const PhysicalRecordsPage: React.FC = () => {
       enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
     }
   };
+
+  if (loading) return <SkeletonLoader variant="table" />;
 
   return (
     <Box>

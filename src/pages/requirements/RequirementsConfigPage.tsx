@@ -56,6 +56,7 @@ import type { DocumentType, RequirementTemplate } from '@/types';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusChip } from '@/components/common/StatusChip';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { getReadableErrorMessage } from '@/utils';
 
 interface BulkRow {
@@ -757,6 +758,8 @@ export const RequirementsConfigPage: React.FC = () => {
       setBulkSaving(false);
     }
   };
+
+  if (loading) return <SkeletonLoader variant="table" />;
 
   return (
     <Box>

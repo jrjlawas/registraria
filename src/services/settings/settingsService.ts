@@ -5,12 +5,15 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
@@ -140,8 +143,72 @@ export async function updateDepartment(
 
 export async function deleteDepartment(id: string, name: string, actor: UserProfile): Promise<void> {
   const db = requireDb();
+  const [userRefSnap, userArrSnap, reqSnap] = await Promise.all([
+    getDocs(query(collection(db, COLLECTIONS.users), where('departmentId', '==', id), limit(1))),
+    getDocs(query(collection(db, COLLECTIONS.users), where('departmentIds', 'array-contains', id), limit(1))),
+    getDocs(query(collection(db, COLLECTIONS.documentRequests), where('assignedDepartmentId', '==', id), limit(1))),
+  ]);
+  if (!userRefSnap.empty || !userArrSnap.empty || !reqSnap.empty) {
+    throw new Error(
+      `Department "${name}" cannot be deleted because it is referenced by users or document requests. Deactivate it instead.`
+    );
+  }
   await deleteDoc(doc(db, COLLECTIONS.departments, id));
   await logAudit({ action: 'DELETE_DEPARTMENT', entityType: 'departments', entityId: id, entityLabel: name, actor });
+}
+
+export async function syncDepartmentUsers(
+  deptId: string,
+  deptName: string,
+  selectedUserIds: string[],
+  allUsers: UserProfile[],
+  actor: UserProfile
+): Promise<void> {
+  const db = requireDb();
+  const batch = writeBatch(db);
+  const selectedSet = new Set(selectedUserIds);
+  let changed = 0;
+
+  for (const u of allUsers) {
+    const currentIds = new Set<string>([
+      ...(u.departmentIds ?? []),
+      ...(u.departmentId ? [u.departmentId] : []),
+    ]);
+    const wasAssigned = currentIds.has(deptId);
+    const shouldBeAssigned = selectedSet.has(u.uid);
+    if (wasAssigned === shouldBeAssigned) continue;
+
+    if (shouldBeAssigned) currentIds.add(deptId);
+    else currentIds.delete(deptId);
+
+    const nextIds = Array.from(currentIds);
+    const nextNames = nextIds.map((id) => (id === deptId ? deptName : '')).filter(Boolean);
+    const nextPrimaryId =
+      u.primaryDepartmentId && currentIds.has(u.primaryDepartmentId)
+        ? u.primaryDepartmentId
+        : nextIds[0] ?? '';
+
+    batch.update(doc(db, COLLECTIONS.users, u.uid), {
+      departmentIds: nextIds,
+      departmentId: nextPrimaryId,
+      primaryDepartmentId: nextPrimaryId,
+      ...(nextNames.length > 0 ? { departmentNames: nextNames } : {}),
+      updatedAt: serverTimestamp(),
+      updatedBy: actor.uid,
+    });
+    changed++;
+  }
+
+  if (changed > 0) {
+    await batch.commit();
+    await logAudit({
+      action: 'DEPARTMENT_ASSIGNMENT_CHANGED',
+      entityType: 'departments',
+      entityId: deptId,
+      entityLabel: `${deptName} (${changed} user(s) updated)`,
+      actor,
+    });
+  }
 }
 
 export async function fetchPrograms(onlyActive = false): Promise<Program[]> {

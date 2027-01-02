@@ -56,7 +56,7 @@ import type {
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusChip } from '@/components/common/StatusChip';
 import { QrCodeCard } from '@/components/common/QrCodeCard';
-import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import {
   formatDate,
   generateIdempotencyKey,
@@ -253,7 +253,7 @@ export const NewDocumentRequestPage: React.FC = () => {
     }
   };
 
-  if (loading) return <LoadingScreen message="Loading request form..." />;
+  if (loading) return <SkeletonLoader variant="form" />;
 
   if (createdRequest) {
     return (
@@ -485,29 +485,14 @@ export const NewDocumentRequestPage: React.FC = () => {
             {/* Step 2: Requested Documents */}
             <Card>
               <CardContent sx={{ p: 3 }}>
-                <Stack
-                  direction="row"
-                  justifyContent="space-between"
-                  alignItems="center"
-                  sx={{ mb: 2 }}
-                >
-                  <Box>
-                    <Typography variant="subtitle1">
-                      2. Requested Documents ({draftItems.length})
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      Add one or more documents to this request. Each document keeps its own copies, purpose, and requirements.
-                    </Typography>
-                  </Box>
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    startIcon={<AddIcon />}
-                    onClick={addItem}
-                  >
-                    Add Document
-                  </Button>
-                </Stack>
+                <Box sx={{ mb: 2 }}>
+                  <Typography variant="subtitle1">
+                    2. Requested Documents ({draftItems.length})
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Add one or more documents to this request. Each document keeps its own copies, purpose, and requirements.
+                  </Typography>
+                </Box>
 
                 <Stack spacing={2}>
                   {resolvedItems.map((item, idx) => (
@@ -610,6 +595,16 @@ export const NewDocumentRequestPage: React.FC = () => {
                     </Paper>
                   ))}
                 </Stack>
+
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  startIcon={<AddIcon />}
+                  onClick={addItem}
+                  sx={{ mt: 2, py: 1, borderStyle: 'dashed' }}
+                >
+                  Add Document
+                </Button>
               </CardContent>
             </Card>
 
@@ -696,6 +691,16 @@ export const NewDocumentRequestPage: React.FC = () => {
                       : `Submit Request (${draftItems.length} Document${draftItems.length === 1 ? '' : 's'}) & Generate QR`}
                   </Button>
                 </Stack>
+
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  startIcon={<AddIcon />}
+                  onClick={addItem}
+                  sx={{ mt: 2, py: 1, borderStyle: 'dashed' }}
+                >
+                  Add Document
+                </Button>
               </CardContent>
             </Card>
           </Stack>

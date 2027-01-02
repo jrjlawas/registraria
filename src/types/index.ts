@@ -9,13 +9,17 @@ export type PermissionAction =
   | 'create'
   | 'edit'
   | 'delete'
+  | 'assign'
+  | 'reassign'
+  | 'approve'
+  | 'reject'
+  | 'returnForCorrection'
+  | 'verify'
+  | 'process'
+  | 'release'
   | 'print'
   | 'export'
   | 'import'
-  | 'assign'
-  | 'approve'
-  | 'verify'
-  | 'release'
   | 'configure';
 
 export type PermissionModule =
@@ -31,8 +35,45 @@ export type PermissionModule =
   | 'physicalRecords'
   | 'reports'
   | 'users'
+  | 'roles'
+  | 'departments'
+  | 'workflows'
+  | 'approvalInbox'
+  | 'communication'
   | 'settings'
   | 'auditLogs';
+
+export type DataAccessScope =
+  | 'Global'
+  | 'Assigned Departments'
+  | 'Assigned Records Only'
+  | 'Restricted';
+
+export interface CommunicationPermissions {
+  canCreateConversation: boolean;
+  canCreateGroup: boolean;
+  canAddParticipants: boolean;
+  canManageGroup: boolean;
+  canEditMessages: boolean;
+  canDeleteMessages: boolean;
+  canAccessDepartmentChat: boolean;
+  canAccessRequestChat: boolean;
+}
+
+export interface RoleDefinition {
+  id: string;
+  roleName: string;
+  roleCode: string;
+  description: string;
+  isSystemAdmin: boolean;
+  isActive: boolean;
+  permissions: UserPermissions;
+  dataScopes: Partial<Record<PermissionModule, DataAccessScope>>;
+  communicationPermissions: CommunicationPermissions;
+  createdAt: FirestoreDate;
+  updatedAt: FirestoreDate;
+  createdBy: string;
+}
 
 export type UserPermissions = Partial<
   Record<PermissionModule, Partial<Record<PermissionAction, boolean>>>
@@ -42,13 +83,23 @@ export interface UserProfile {
   uid: string;
   email: string;
   normalizedEmail: string;
+  username?: string;
+  normalizedUsername?: string;
   firstName: string;
   lastName: string;
   displayName: string;
   photoURL?: string;
+  contactNumber?: string;
+  employeeId?: string;
   role: UserRole;
+  roleIds?: string[];
+  roleNames?: string[];
   departmentId: string;
   departmentName: string;
+  departmentIds?: string[];
+  departmentNames?: string[];
+  primaryDepartmentId?: string;
+  primaryDepartmentName?: string;
   permissions: UserPermissions;
   status: AccountStatus;
   createdAt: FirestoreDate;
@@ -62,11 +113,21 @@ export interface UserInvite {
   id: string;
   email: string;
   normalizedEmail: string;
+  username?: string;
+  normalizedUsername?: string;
   firstName: string;
   lastName: string;
+  contactNumber?: string;
+  employeeId?: string;
   role: UserRole;
+  roleIds?: string[];
+  roleNames?: string[];
   departmentId: string;
   departmentName: string;
+  departmentIds?: string[];
+  departmentNames?: string[];
+  primaryDepartmentId?: string;
+  primaryDepartmentName?: string;
   permissions: UserPermissions;
   status: AccountStatus;
   claimed: boolean;
@@ -83,6 +144,10 @@ export interface Department {
   departmentName: string;
   departmentCode: string;
   description: string;
+  headUid?: string;
+  headName?: string;
+  assignedUserIds?: string[];
+  accessRestrictionNote?: string;
   isActive: boolean;
   createdAt: FirestoreDate;
   updatedAt: FirestoreDate;
@@ -121,6 +186,13 @@ export interface SchoolSettings {
   secondaryColor: string;
   accentColor: string;
   themeMode: 'light' | 'dark';
+  communicationRetentionDays?: number;
+  loginMethods?: {
+    usernamePassword: boolean;
+    google: boolean;
+    emailMagicLink: boolean;
+  };
+  archiveInsteadOfDelete?: boolean;
   updatedAt?: FirestoreDate;
   updatedBy?: string;
 }
@@ -185,9 +257,16 @@ export interface DocumentType {
   id: string;
   documentTypeName: string;
   code: string;
+  category?: string;
   description: string;
   processingDays: number;
   processingInstructions: string;
+  associatedDepartmentId?: string;
+  associatedDepartmentName?: string;
+  defaultFacilitatorUid?: string;
+  defaultFacilitatorName?: string;
+  activeWorkflowId?: string;
+  activeWorkflowVersion?: number;
   fee?: number;
   allowedStudentStatusIds: string[];
   isActive: boolean;
@@ -282,6 +361,15 @@ export interface DocumentRequest {
   requestStatusCategorySnapshot: RequestStatusCategory;
   assignedPersonnelUid?: string;
   assignedPersonnelName?: string;
+  facilitatorUid?: string;
+  facilitatorName?: string;
+  assignedDepartmentId?: string;
+  assignedDepartmentName?: string;
+  workflowDefinitionId?: string;
+  workflowVersion?: number;
+  workflowInstanceId?: string;
+  currentWorkflowStepName?: string;
+  pendingApproverNames?: string[];
   internalRemarks: string;
   studentFacingMessage: string;
   trackingToken: string;
@@ -488,4 +576,261 @@ export interface AuditLog {
   performedByEmail: string;
   timestamp: FirestoreDate;
   remarks?: string;
+}
+
+// ---------- Workflow Configuration & Execution ----------
+
+export type WorkflowNodeType =
+  | 'start'
+  | 'verification'
+  | 'processing'
+  | 'approval'
+  | 'parallel_approval'
+  | 'condition'
+  | 'notification'
+  | 'end';
+
+export type ApprovalRule = 'any_one' | 'all' | 'minimum';
+
+export type WorkflowConditionOperator =
+  | 'equals'
+  | 'not_equals'
+  | 'greater_than'
+  | 'less_than'
+  | 'contains'
+  | 'in';
+
+export interface WorkflowConditionRule {
+  field:
+    | 'copies'
+    | 'studentStatusName'
+    | 'academicYear'
+    | 'purpose'
+    | 'hasPendingRequirements';
+  operator: WorkflowConditionOperator;
+  value: string;
+}
+
+export type WorkflowActionType =
+  | 'Approve'
+  | 'Reject'
+  | 'Return for Correction'
+  | 'Request Additional Information'
+  | 'Verify'
+  | 'Complete Processing'
+  | 'Skip';
+
+export interface WorkflowNodeData extends Record<string, unknown> {
+  label: string;
+  description: string;
+  stepType: WorkflowNodeType;
+  assignedUserIds: string[];
+  assignedRoleIds: string[];
+  assignedDepartmentIds: string[];
+  approvalRule: ApprovalRule;
+  minimumApprovals: number;
+  isRequired: boolean;
+  remarksRequired: boolean;
+  displayOrder: number;
+  allowedActions: WorkflowActionType[];
+  statusOnEntry: string;
+  statusOnCompletion: string;
+  statusOnRejection: string;
+  statusOnReturn: string;
+  notifyOnEntry: boolean;
+  conditionLogic: 'AND' | 'OR';
+  conditions: WorkflowConditionRule[];
+}
+
+export interface WorkflowNode {
+  id: string;
+  type: WorkflowNodeType;
+  position: { x: number; y: number };
+  data: WorkflowNodeData;
+}
+
+export interface WorkflowEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+  label?: string;
+  conditionBranch?: 'true' | 'false' | 'default';
+}
+
+export interface WorkflowStatusConfig {
+  id: string;
+  statusName: string;
+  statusCode: string;
+  description: string;
+  displayOrder: number;
+  color: string;
+  icon?: string;
+  stage: 'initial' | 'intermediate' | 'final';
+  isActive: boolean;
+  publicTrackingVisible: boolean;
+  associatedStepId?: string;
+  allowedNextStatusCodes: string[];
+}
+
+export type WorkflowDefinitionStatus = 'Draft' | 'Active' | 'Archived';
+
+export interface WorkflowDefinition {
+  id: string;
+  documentTypeId: string;
+  documentTypeName: string;
+  workflowName: string;
+  description: string;
+  version: number;
+  status: WorkflowDefinitionStatus;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  documentStatuses: WorkflowStatusConfig[];
+  createdAt: FirestoreDate;
+  updatedAt: FirestoreDate;
+  createdBy: string;
+  activatedAt?: FirestoreDate;
+  activatedBy?: string;
+}
+
+export type WorkflowStepExecutionStatus =
+  | 'Pending'
+  | 'Active'
+  | 'Completed'
+  | 'Rejected'
+  | 'Returned'
+  | 'Skipped';
+
+export interface StepApprovalVote {
+  uid: string;
+  name: string;
+  decision: WorkflowActionType;
+  remarks: string;
+  timestamp: string;
+}
+
+export interface RequestWorkflowInstance {
+  id: string;
+  requestId: string;
+  requestReferenceNumber: string;
+  documentTypeId: string;
+  documentTypeName: string;
+  workflowDefinitionId: string;
+  workflowVersion: number;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  documentStatuses: WorkflowStatusConfig[];
+  currentActiveNodeIds: string[];
+  selectedConditionPaths: Record<string, 'true' | 'false'>;
+  status: 'Active' | 'Completed' | 'Rejected' | 'Cancelled';
+  startedAt: FirestoreDate;
+  completedAt?: FirestoreDate;
+  updatedAt: FirestoreDate;
+}
+
+export interface RequestWorkflowStep {
+  id: string;
+  instanceId: string;
+  requestId: string;
+  requestReferenceNumber: string;
+  nodeId: string;
+  stepName: string;
+  stepDescription: string;
+  stepType: WorkflowNodeType;
+  stepStatus: WorkflowStepExecutionStatus;
+  assignedUserIds: string[];
+  assignedRoleIds: string[];
+  assignedDepartmentIds: string[];
+  approvalRule: ApprovalRule;
+  minimumApprovals: number;
+  remarksRequired: boolean;
+  allowedActions: WorkflowActionType[];
+  approvalsReceived: StepApprovalVote[];
+  lastDecision?: WorkflowActionType;
+  lastRemarks?: string;
+  startedAt?: FirestoreDate;
+  completedAt?: FirestoreDate;
+  updatedAt: FirestoreDate;
+}
+
+export interface RequestWorkflowActionLog {
+  id: string;
+  instanceId: string;
+  stepId: string;
+  requestId: string;
+  requestReferenceNumber: string;
+  nodeId: string;
+  stepName: string;
+  action: WorkflowActionType;
+  performedByUid: string;
+  performedByName: string;
+  remarks: string;
+  timestamp: FirestoreDate;
+}
+
+export interface RequestAssignmentLog {
+  id: string;
+  requestId: string;
+  requestReferenceNumber: string;
+  previousFacilitatorUid: string;
+  previousFacilitatorName: string;
+  newFacilitatorUid: string;
+  newFacilitatorName: string;
+  assignedByUid: string;
+  assignedByName: string;
+  reason: string;
+  assignedAt: FirestoreDate;
+}
+
+// ---------- Real-Time Communication ----------
+
+export type ConversationType = 'direct' | 'group' | 'department' | 'request';
+
+export interface Conversation {
+  id: string;
+  type: ConversationType;
+  title: string;
+  participantIds: string[];
+  participantNames: Record<string, string>;
+  ownerIds: string[];
+  departmentId?: string;
+  departmentName?: string;
+  requestId?: string;
+  requestReferenceNumber?: string;
+  lastMessageText: string;
+  lastMessageAt: FirestoreDate;
+  lastMessageSenderId: string;
+  lastMessageSenderName: string;
+  unreadCounts: Record<string, number>;
+  mutedBy: string[];
+  archivedBy: string[];
+  retentionArchived?: boolean;
+  createdBy: string;
+  createdAt: FirestoreDate;
+  updatedAt: FirestoreDate;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderUid: string;
+  senderName: string;
+  senderPhotoURL?: string;
+  text: string;
+  gifUrl?: string;
+  replyToMessageId?: string;
+  replyToPreview?: string;
+  readBy: string[];
+  editedAt?: FirestoreDate;
+  deletedAt?: FirestoreDate;
+  isDeleted?: boolean;
+  createdAt: FirestoreDate;
+}
+
+export interface UserCommunicationSettings {
+  uid: string;
+  soundEnabled: boolean;
+  desktopNotifications: boolean;
+  updatedAt?: FirestoreDate;
 }

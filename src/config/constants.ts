@@ -23,6 +23,14 @@ export const COLLECTIONS = {
   systemSettings: 'systemSettings',
   auditLogs: 'auditLogs',
   counters: 'counters',
+  roles: 'roles',
+  documentTypeWorkflows: 'documentTypeWorkflows',
+  requestWorkflowInstances: 'requestWorkflowInstances',
+  requestWorkflowSteps: 'requestWorkflowSteps',
+  requestWorkflowActions: 'requestWorkflowActions',
+  requestAssignments: 'requestAssignments',
+  conversations: 'conversations',
+  userCommunicationSettings: 'userCommunicationSettings',
 } as const;
 
 export const DEFAULT_SCHOOL_SETTINGS: SchoolSettings = {
@@ -45,6 +53,11 @@ export const DEFAULT_SCHOOL_SETTINGS: SchoolSettings = {
   secondaryColor: '#2E6B9E',
   accentColor: '#C59B27',
   themeMode: 'light',
+  loginMethods: {
+    usernamePassword: false,
+    google: true,
+    emailMagicLink: false,
+  },
 };
 
 export interface PermissionModuleDefinition {
@@ -59,13 +72,17 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   create: 'Create',
   edit: 'Edit',
   delete: 'Delete',
+  assign: 'Assign',
+  reassign: 'Reassign',
+  approve: 'Approve',
+  reject: 'Reject',
+  returnForCorrection: 'Return',
+  verify: 'Verify',
+  process: 'Process',
+  release: 'Release',
   print: 'Print',
   export: 'Export',
   import: 'Import',
-  assign: 'Assign',
-  approve: 'Approve',
-  verify: 'Verify',
-  release: 'Release',
   configure: 'Configure',
 };
 
@@ -73,16 +90,21 @@ export const PERMISSION_MODULES: PermissionModuleDefinition[] = [
   { key: 'dashboard', label: 'Dashboard', description: 'Institutional summary metrics', actions: ['view'] },
   { key: 'students', label: 'Student Management', description: 'Student master list and profiles', actions: ['view', 'create', 'edit', 'delete', 'print', 'export', 'import'] },
   { key: 'studentStatuses', label: 'Student Status Config', description: 'Configure student classifications', actions: ['view', 'configure'] },
-  { key: 'documentTypes', label: 'Document Type Config', description: 'Configure document types', actions: ['view', 'configure'] },
-  { key: 'documentRequests', label: 'Document Requests', description: 'Process document requests and QR tracking', actions: ['view', 'create', 'edit', 'delete', 'print', 'export', 'assign', 'approve', 'release'] },
+  { key: 'documentTypes', label: 'Document Type Config', description: 'Configure document types and categories', actions: ['view', 'configure'] },
+  { key: 'workflows', label: 'Workflow Designer', description: 'Design, validate, and activate document workflows', actions: ['view', 'create', 'edit', 'delete', 'configure'] },
+  { key: 'documentRequests', label: 'Document Requests', description: 'Process document requests, facilitators, and QR tracking', actions: ['view', 'create', 'edit', 'delete', 'assign', 'reassign', 'approve', 'reject', 'returnForCorrection', 'process', 'release', 'print', 'export'] },
+  { key: 'approvalInbox', label: 'Approval Inbox', description: 'Act on assigned workflow approval and verification steps', actions: ['view', 'approve', 'reject', 'returnForCorrection', 'verify', 'process'] },
   { key: 'requirements', label: 'Requirements & Checklists', description: 'Requirement templates and verification', actions: ['view', 'create', 'edit', 'delete', 'verify', 'print', 'configure'] },
   { key: 'requestStatuses', label: 'Request Status Config', description: 'Configure workflow statuses', actions: ['view', 'configure'] },
-  { key: 'tasks', label: 'Tasks & Action Items', description: 'Staff task assignment and tracking', actions: ['view', 'create', 'edit', 'delete', 'assign', 'print', 'export'] },
+  { key: 'tasks', label: 'Tasks & Action Items', description: 'Staff task assignment and tracking', actions: ['view', 'create', 'edit', 'delete', 'assign', 'reassign', 'print', 'export'] },
   { key: 'documentRepository', label: 'Document Repository', description: 'External digital document links', actions: ['view', 'create', 'edit', 'delete', 'export', 'print'] },
   { key: 'physicalRecords', label: 'Physical Records Locator', description: 'Storage hierarchies and movements', actions: ['view', 'create', 'edit', 'delete', 'configure', 'export'] },
-  { key: 'reports', label: 'Reports & Analytics', description: 'Request, processing, and student reports', actions: ['view', 'export', 'print'] },
-  { key: 'users', label: 'User Management', description: 'Pre-provision accounts and permissions', actions: ['view', 'create', 'edit', 'delete', 'configure'] },
-  { key: 'settings', label: 'System Settings', description: 'School branding, logos, and programs', actions: ['view', 'configure'] },
+  { key: 'communication', label: 'Communication & Chat', description: 'Real-time direct, group, department, and request chat', actions: ['view', 'create', 'edit', 'delete', 'configure'] },
+  { key: 'reports', label: 'Reports & Analytics', description: 'Request, workflow, facilitator, and student reports', actions: ['view', 'export', 'print'] },
+  { key: 'users', label: 'User Management', description: 'Pre-provision accounts, roles, and departments', actions: ['view', 'create', 'edit', 'delete', 'configure'] },
+  { key: 'roles', label: 'Role Management', description: 'Configure RBAC roles, permissions, and data scopes', actions: ['view', 'create', 'edit', 'delete', 'configure'] },
+  { key: 'departments', label: 'Department Management', description: 'Manage departments, heads, and staff assignments', actions: ['view', 'create', 'edit', 'delete', 'assign', 'configure'] },
+  { key: 'settings', label: 'System Settings', description: 'School branding, logos, retention, and programs', actions: ['view', 'configure'] },
   { key: 'auditLogs', label: 'Audit Logs', description: 'Read-only system activity audit trail', actions: ['view', 'export'] },
 ];
 

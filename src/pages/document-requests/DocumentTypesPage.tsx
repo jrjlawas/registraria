@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Box,
   Button,
   Card,
   Checkbox,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -32,6 +34,7 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import { useSnackbar } from 'notistack';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/contexts/PermissionContext';
@@ -42,19 +45,26 @@ import {
   updateDocumentType,
 } from '@/services/documentTypes/documentTypeService';
 import { fetchStudentStatuses } from '@/services/students/studentService';
-import type { DocumentType, StudentStatus } from '@/types';
+import { fetchDepartments } from '@/services/settings/settingsService';
+import { fetchUsers } from '@/services/users/userService';
+import type { Department, DocumentType, StudentStatus, UserProfile } from '@/types';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusChip } from '@/components/common/StatusChip';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { getReadableErrorMessage } from '@/utils';
 
 export const DocumentTypesPage: React.FC = () => {
+  const navigate = useNavigate();
   const { userProfile } = useAuth();
   const { can } = usePermissions();
   const { enqueueSnackbar } = useSnackbar();
   const canConfigure = can('documentTypes', 'configure');
+  const canConfigureWorkflow = canConfigure || can('workflows', 'configure');
 
   const [types, setTypes] = useState<DocumentType[]>([]);
   const [studentStatuses, setStudentStatuses] = useState<StudentStatus[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<DocumentType | null>(null);
@@ -63,9 +73,12 @@ export const DocumentTypesPage: React.FC = () => {
   const [form, setForm] = useState({
     documentTypeName: '',
     code: '',
+    category: 'Academic Records',
     description: '',
     processingDays: 3,
     processingInstructions: '',
+    associatedDepartmentId: '',
+    defaultFacilitatorUid: '',
     allowedStudentStatusIds: [] as string[],
     isActive: true,
     displayOrder: 1,
@@ -74,12 +87,16 @@ export const DocumentTypesPage: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [dt, ss] = await Promise.all([
+      const [dt, ss, depts, uList] = await Promise.all([
         fetchDocumentTypes(false),
         fetchStudentStatuses(false),
+        fetchDepartments(true),
+        fetchUsers(),
       ]);
       setTypes(dt);
       setStudentStatuses(ss);
+      setDepartments(depts);
+      setUsers(uList.filter((u) => u.status === 'Active'));
     } catch (err) {
       enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
     } finally {
@@ -109,9 +126,12 @@ export const DocumentTypesPage: React.FC = () => {
     setForm({
       documentTypeName: '',
       code: '',
+      category: 'Academic Records',
       description: '',
       processingDays: 3,
       processingInstructions: '',
+      associatedDepartmentId: '',
+      defaultFacilitatorUid: '',
       allowedStudentStatusIds: [],
       isActive: true,
       displayOrder: types.length + 1,
@@ -124,9 +144,12 @@ export const DocumentTypesPage: React.FC = () => {
     setForm({
       documentTypeName: dt.documentTypeName,
       code: dt.code,
+      category: dt.category || 'Academic Records',
       description: dt.description,
       processingDays: dt.processingDays,
       processingInstructions: dt.processingInstructions,
+      associatedDepartmentId: dt.associatedDepartmentId || '',
+      defaultFacilitatorUid: dt.defaultFacilitatorUid || '',
       allowedStudentStatusIds: dt.allowedStudentStatusIds ?? [],
       isActive: dt.isActive,
       displayOrder: dt.displayOrder,
@@ -139,13 +162,20 @@ export const DocumentTypesPage: React.FC = () => {
       enqueueSnackbar('Document Type Name and Code are required.', { variant: 'warning' });
       return;
     }
+    const dept = departments.find((d) => d.id === form.associatedDepartmentId);
+    const fac = users.find((u) => u.uid === form.defaultFacilitatorUid);
+    const payload = {
+      ...form,
+      associatedDepartmentName: dept?.departmentName || '',
+      defaultFacilitatorName: fac?.displayName || '',
+    };
     setSaving(true);
     try {
       if (editing) {
-        await updateDocumentType(editing.id, form, userProfile);
+        await updateDocumentType(editing.id, payload, userProfile);
         enqueueSnackbar('Document type updated.', { variant: 'success' });
       } else {
-        await createDocumentType(form, userProfile);
+        await createDocumentType(payload, userProfile);
         enqueueSnackbar('Document type created.', { variant: 'success' });
       }
       setDialogOpen(false);
@@ -156,6 +186,8 @@ export const DocumentTypesPage: React.FC = () => {
       setSaving(false);
     }
   };
+
+  if (loading) return <SkeletonLoader variant="table" />;
 
   return (
     <Box>
@@ -190,10 +222,11 @@ export const DocumentTypesPage: React.FC = () => {
                 <TableCell width={70}>Order</TableCell>
                 <TableCell width={90}>Code</TableCell>
                 <TableCell>Document Type Name</TableCell>
+                <TableCell>Department / Facilitator</TableCell>
                 <TableCell width={130}>Expected Days</TableCell>
-                <TableCell>Eligibility</TableCell>
+                <TableCell width={130}>Workflow</TableCell>
                 <TableCell width={100}>Status</TableCell>
-                {canConfigure && <TableCell align="right" width={90}>Actions</TableCell>}
+                {(canConfigure || canConfigureWorkflow) && <TableCell align="right" width={140}>Actions</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -222,17 +255,28 @@ export const DocumentTypesPage: React.FC = () => {
                       <Typography variant="body2" fontWeight={600}>
                         {dt.documentTypeName}
                       </Typography>
+                      {dt.category && (
+                        <Chip size="small" label={dt.category} variant="outlined" sx={{ mr: 0.75, height: 18, fontSize: 10 }} />
+                      )}
                       {dt.description && (
                         <Typography variant="caption" color="text.secondary">
                           {dt.description}
                         </Typography>
                       )}
                     </TableCell>
+                    <TableCell>
+                      <Typography variant="body2">{dt.associatedDepartmentName || '—'}</Typography>
+                      {dt.defaultFacilitatorName && (
+                        <Typography variant="caption" color="text.secondary">Default: {dt.defaultFacilitatorName}</Typography>
+                      )}
+                    </TableCell>
                     <TableCell>{dt.processingDays} working days</TableCell>
                     <TableCell>
-                      {dt.allowedStudentStatusIds?.length > 0
-                        ? `${dt.allowedStudentStatusIds.length} restricted status(es)`
-                        : 'All Student Statuses'}
+                      {dt.activeWorkflowId ? (
+                        <Chip size="small" color="success" label={`Active v${dt.activeWorkflowVersion || 1}`} />
+                      ) : (
+                        <Chip size="small" label="No Workflow" variant="outlined" />
+                      )}
                     </TableCell>
                     <TableCell>
                       <StatusChip
@@ -240,13 +284,22 @@ export const DocumentTypesPage: React.FC = () => {
                         hexColor={dt.isActive ? '#15803D' : '#64748B'}
                       />
                     </TableCell>
-                    {canConfigure && (
+                    {(canConfigure || canConfigureWorkflow) && (
                       <TableCell align="right">
-                        <Tooltip title="Edit document type">
-                          <IconButton size="small" onClick={() => openEdit(dt)}>
-                            <EditOutlinedIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
+                        {canConfigureWorkflow && (
+                          <Tooltip title="Design Workflow">
+                            <IconButton size="small" color="primary" onClick={() => navigate(`/config/workflows/${dt.id}`)}>
+                              <AccountTreeOutlinedIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                        {canConfigure && (
+                          <Tooltip title="Edit document type">
+                            <IconButton size="small" onClick={() => openEdit(dt)}>
+                              <EditOutlinedIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
                       </TableCell>
                     )}
                   </TableRow>
@@ -285,6 +338,45 @@ export const DocumentTypesPage: React.FC = () => {
                   setForm({ ...form, code: e.target.value.toUpperCase() })
                 }
               />
+            </Grid>
+            <Grid item xs={12}>
+              <TextField
+                fullWidth
+                label="Category"
+                placeholder="e.g., Academic Records, Certifications"
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+              />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth>
+                <InputLabel>Associated Department</InputLabel>
+                <Select
+                  label="Associated Department"
+                  value={form.associatedDepartmentId}
+                  onChange={(e) => setForm({ ...form, associatedDepartmentId: e.target.value })}
+                >
+                  <MenuItem value="">None</MenuItem>
+                  {departments.map((d) => (
+                    <MenuItem key={d.id} value={d.id}>{d.departmentName}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth>
+                <InputLabel>Default Facilitator</InputLabel>
+                <Select
+                  label="Default Facilitator"
+                  value={form.defaultFacilitatorUid}
+                  onChange={(e) => setForm({ ...form, defaultFacilitatorUid: e.target.value })}
+                >
+                  <MenuItem value="">Unassigned / Manual</MenuItem>
+                  {users.map((u) => (
+                    <MenuItem key={u.uid} value={u.uid}>{u.displayName}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
             </Grid>
             <Grid item xs={12}>
               <TextField

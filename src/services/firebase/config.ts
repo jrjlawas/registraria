@@ -2,6 +2,7 @@ import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
+import { getDatabase, type Database } from 'firebase/database';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -10,6 +11,7 @@ const firebaseConfig = {
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL,
 };
 
 export const REQUIRED_ENV_KEYS = [
@@ -38,6 +40,7 @@ let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
 let storage: FirebaseStorage | null = null;
+let rtdb: Database | null = null;
 let googleProvider: GoogleAuthProvider | null = null;
 
 if (isFirebaseConfigured) {
@@ -45,6 +48,13 @@ if (isFirebaseConfigured) {
   auth = getAuth(app);
   db = getFirestore(app);
   storage = getStorage(app);
+  if (firebaseConfig.databaseURL) {
+    try {
+      rtdb = getDatabase(app);
+    } catch {
+      rtdb = null;
+    }
+  }
   googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
 }
@@ -77,4 +87,13 @@ export function requireGoogleProvider(): GoogleAuthProvider {
   return googleProvider;
 }
 
-export { app, auth, db, storage, googleProvider };
+export function getProvisioningAuth(): Auth {
+  if (!isFirebaseConfigured) {
+    throw new Error('Firebase Authentication is not configured.');
+  }
+  const existing = getApps().find((a) => a.name === 'provisioning');
+  const secApp = existing ?? initializeApp(firebaseConfig, 'provisioning');
+  return getAuth(secApp);
+}
+
+export { app, auth, db, storage, rtdb, googleProvider };

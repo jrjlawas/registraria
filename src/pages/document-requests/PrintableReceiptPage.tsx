@@ -16,7 +16,7 @@ import ContentCutOutlinedIcon from '@mui/icons-material/ContentCutOutlined';
 import { useSettings } from '@/contexts/SettingsContext';
 import { fetchDocumentRequestById } from '@/services/documentRequests/documentRequestService';
 import type { DocumentRequest } from '@/types';
-import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { SchoolBrandLogo } from '@/components/common/SchoolBrandLogo';
 import { buildPublicTrackingUrl, formatDate } from '@/utils';
 
@@ -34,7 +34,7 @@ export const PrintableReceiptPage: React.FC = () => {
       .finally(() => setLoading(false));
   }, [id]);
 
-  if (loading) return <LoadingScreen message="Preparing printable receipt..." />;
+  if (loading) return <SkeletonLoader variant="form" />;
   if (!request) {
     return (
       <Box sx={{ p: 4, textAlign: 'center' }}>

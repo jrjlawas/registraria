@@ -31,12 +31,16 @@ import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import { useSnackbar } from 'notistack';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/contexts/PermissionContext';
-import { createStudent, fetchStudents, fetchStudentStatuses, updateStudent, type StudentInput } from '@/services/students/studentService';
+import { createStudent, fetchStudentsPage, fetchStudentStatuses, updateStudent, type StudentInput } from '@/services/students/studentService';
+import type { PageCursor } from '@/services/firebase/pagination';
 import { fetchPrograms } from '@/services/settings/settingsService';
 import { ACADEMIC_YEARS, YEAR_LEVELS } from '@/config/constants';
 import type { GenderOption, Program, Student, StudentStatus } from '@/types';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusChip } from '@/components/common/StatusChip';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
+import { LoadMoreBar } from '@/components/common/LoadMoreBar';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { exportRowsToCsv, getReadableErrorMessage } from '@/utils';
 
 const defaultForm = (defaultStatus?: StudentStatus): StudentInput => ({
@@ -58,10 +62,14 @@ export const StudentsPage: React.FC = () => {
   const canExport = can('students', 'export');
 
   const [students, setStudents] = useState<Student[]>([]);
+  const [cursor, setCursor] = useState<PageCursor>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [statuses, setStatuses] = useState<StudentStatus[]>([]);
   const [programs, setPrograms] = useState<Program[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 200);
   const [statusFilter, setStatusFilter] = useState('');
   const [programFilter, setProgramFilter] = useState('');
   const [yearFilter, setYearFilter] = useState('');
@@ -74,11 +82,30 @@ export const StudentsPage: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [s, st, p] = await Promise.all([fetchStudents(), fetchStudentStatuses(false), fetchPrograms(false)]);
-      setStudents(s); setStatuses(st); setPrograms(p);
+      const [page, st, p] = await Promise.all([fetchStudentsPage(250, null), fetchStudentStatuses(false), fetchPrograms(false)]);
+      setStudents(page.items);
+      setCursor(page.lastDoc);
+      setHasMore(page.hasMore);
+      setStatuses(st);
+      setPrograms(p);
     } catch (err) { enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' }); }
     finally { setLoading(false); }
   }, [enqueueSnackbar]);
+
+  const handleLoadMore = async () => {
+    if (!hasMore || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchStudentsPage(250, cursor);
+      setStudents((prev) => [...prev, ...page.items]);
+      setCursor(page.lastDoc);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -89,7 +116,7 @@ export const StudentsPage: React.FC = () => {
   }, [statuses]);
 
   const filteredStudents = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return students.filter((s) => {
       if (statusFilter && s.studentStatusId !== statusFilter) return false;
       if (programFilter && s.programId !== programFilter) return false;
@@ -97,7 +124,7 @@ export const StudentsPage: React.FC = () => {
       if (q) return s.studentId.toLowerCase().includes(q) || s.fullName.toLowerCase().includes(q) || (s.email ?? '').toLowerCase().includes(q);
       return true;
     });
-  }, [students, search, statusFilter, programFilter, yearFilter]);
+  }, [students, debouncedSearch, statusFilter, programFilter, yearFilter]);
 
   const academicYearsInData = useMemo(() => Array.from(new Set([...ACADEMIC_YEARS, ...students.map((s) => s.academicYear).filter(Boolean)])).sort().reverse(), [students]);
 
@@ -173,7 +200,7 @@ export const StudentsPage: React.FC = () => {
     });
   };
 
-  const columns: GridColDef<Student>[] = [
+  const columns: GridColDef<Student>[] = useMemo(() => [
     { field: 'studentId', headerName: 'Student ID', width: 140, renderCell: ({ row }) => <Typography variant="body2" fontWeight={600} color="primary">{row.studentId}</Typography> },
     { field: 'fullName', headerName: 'Full Name', flex: 1.3, minWidth: 200 },
     { field: 'programName', headerName: 'Course / Program', flex: 1.2, minWidth: 180, valueGetter: (_v, row) => row.programCode ? `${row.programCode} — ${row.programName}` : row.programName || '—' },
@@ -189,7 +216,9 @@ export const StudentsPage: React.FC = () => {
         </Stack>
       ),
     },
-  ];
+  ], [statusColorMap, canEdit, navigate]);
+
+  if (loading) return <SkeletonLoader variant="table" />;
 
   return (
     <Box>
@@ -212,8 +241,11 @@ export const StudentsPage: React.FC = () => {
           <Grid item xs={12} sm={4} md={2.5}><FormControl fullWidth size="small"><InputLabel>Academic Year</InputLabel><Select label="Academic Year" value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}><MenuItem value="">All Years</MenuItem>{academicYearsInData.map((y) => <MenuItem key={y} value={y}>{y}</MenuItem>)}</Select></FormControl></Grid>
         </Grid>
       </Card>
-      <Card sx={{ height: 580 }}>
-        <DataGrid rows={filteredStudents} columns={columns} loading={loading} pageSizeOptions={[10, 25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }} disableRowSelectionOnClick onRowDoubleClick={({ row }) => navigate(`/students/${row.id}`)} sx={{ border: 0 }} />
+      <Card>
+        <Box sx={{ height: 580 }}>
+          <DataGrid rows={filteredStudents} columns={columns} loading={loading} pageSizeOptions={[25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }} disableRowSelectionOnClick onRowDoubleClick={({ row }) => navigate(`/students/${row.id}`)} sx={{ border: 0 }} />
+        </Box>
+        <LoadMoreBar loadedCount={students.length} hasMore={hasMore} loadingMore={loadingMore} onLoadMore={handleLoadMore} />
       </Card>
 
       <Dialog open={dialogOpen} onClose={saving ? undefined : () => setDialogOpen(false)} maxWidth="md" fullWidth>

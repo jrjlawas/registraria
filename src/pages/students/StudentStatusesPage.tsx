@@ -31,6 +31,7 @@ import { createStudentStatus, fetchStudentStatuses, seedDefaultStudentStatuses, 
 import type { StudentStatus } from '@/types';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusChip } from '@/components/common/StatusChip';
+import { SkeletonLoader } from '@/components/common/SkeletonLoader';
 import { getReadableErrorMessage } from '@/utils';
 
 export const StudentStatusesPage: React.FC = () => {
@@ -72,6 +73,8 @@ export const StudentStatusesPage: React.FC = () => {
     } catch (err) { enqueueSnackbar(getReadableErrorMessage(err), { variant: 'error' }); }
     finally { setSaving(false); }
   };
+
+  if (loading) return <SkeletonLoader variant="table" />;
 
   return (
     <Box>
